@@ -29,6 +29,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="単語単位カラオケ字幕（ASS \\kf）で読まれている語をハイライト")
     p.add_argument("--word-timings", default=None,
                    help="TTSタイムスタンプJSONのパス（指定で --karaoke が有効化される）")
+    p.add_argument("--punch-in", action="store_true",
+                   help="シーン境界でパンチインズーム＋クロスフェード（既定OFF。台本JSONの punch_in:true でも可）")
+    p.add_argument("--punch-zoom", type=float, default=0.12,
+                   help="パンチインズーム量（既定0.12=12%%）")
+    p.add_argument("--crossfade-seconds", type=float, default=0.30,
+                   help="クロスフェード秒数（既定0.30、0で無効）")
 
     p = sub.add_parser("compose", help="compose a rich short from bg + voice + BGM + script")
     p.add_argument("--bg", required=True); p.add_argument("--voice", required=True)
@@ -42,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="単語単位カラオケ字幕（ASS \\kf）で読まれている語をハイライト")
     p.add_argument("--word-timings", default=None,
                    help="TTSタイムスタンプJSONのパス（指定で --karaoke が有効化される）")
+    p.add_argument("--punch-in", action="store_true",
+                   help="シーン境界でパンチインズーム＋クロスフェード（既定OFF。台本JSONの punch_in:true でも可）")
+    p.add_argument("--punch-zoom", type=float, default=0.12,
+                   help="パンチインズーム量（既定0.12=12%%）")
+    p.add_argument("--crossfade-seconds", type=float, default=0.30,
+                   help="クロスフェード秒数（既定0.30、0で無効）")
 
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
@@ -60,12 +72,16 @@ def main(argv: list[str] | None = None) -> int:
                              fmt=args.format, cta_sec=args.cta_seconds,
                              burn_captions=not args.no_burn_captions,
                              burn_overlays=not args.no_burn_overlays,
-                             karaoke=args.karaoke, word_timings=args.word_timings)
+                             karaoke=args.karaoke, word_timings=args.word_timings,
+                             punch_in=args.punch_in, punch_zoom=args.punch_zoom,
+                             crossfade_sec=args.crossfade_seconds)
     else:
         res = enrich.compose(args.bg, args.voice, args.bgm, args.script, args.out, args.font,
                              args.source_url, args.source_label, args.width, args.height,
                              fmt=args.format, cta_sec=args.cta_seconds,
-                             karaoke=args.karaoke, word_timings=args.word_timings)
+                             karaoke=args.karaoke, word_timings=args.word_timings,
+                             punch_in=args.punch_in, punch_zoom=args.punch_zoom,
+                             crossfade_sec=args.crossfade_seconds)
     print(json.dumps(res, ensure_ascii=False))
     return 0
 

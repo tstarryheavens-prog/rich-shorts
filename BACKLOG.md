@@ -21,7 +21,7 @@
 
 ## 次段（未着手）
 - [x] 2026-12-11: 単語単位カラオケ字幕: `captions.make_ass(karaoke=True, word_timings=...)` で文節単位ASS `\kf` 生成。TTSタイムスタンプは `word`/`text`・`start`/`start_time`/`offset`・`end`/`end_time`/`duration` の揺れと `segments[].words` 形式に対応し、連結テキスト一致時は文字オフセット補間で文節区間に割り当て（不一致時は区間境界のみ実時間）。タイムスタンプ無しは既存の文字数比例フォールバックを文節単位に推定。API（`enrich.enhance/compose` の `karaoke`/`word_timings`、台本埋め込み `word_timings`/`karaoke:true` も可）・CLI（`--karaoke`/`--word-timings`）に組み込み、戻り値に `karaoke`/`word_timing_count` を追加。検証: `tests/test_karaoke.py` 追加で全12件通過（`\kf` 合計=区間100分の1秒・実時間反映、API/CLI/compose実レンダー）、実フレームでハイライト色遷移を確認（0.7s黄色画素3965→3.0s 290・白色化）
-- [ ] シーン境界パンチインズーム＋クロスフェード（enhanceモードでも可能な映像側リッチ化）
+- [x] 2026-12-11: シーン境界パンチインズーム＋クロスフェード: `enhance`/`compose` に `punch_in`（API）／`--punch-in`（CLI）／台本JSON `"punch_in": true` を追加（既定OFFで従来チェーン不変）。ON時は各シーン境界で中央zoompanパンチイン（`punch_zoom` 既定+12%、0.12秒で立ち上げ0.9秒で減衰）＋境界中心のクロスフェードディップ（`crossfade_sec` 既定0.30秒。単一ストリームのためfade out→in直列ではなくgeq係数方式。戻り値に `punch_in`/`punch_zoom`/`crossfade_sec`/`transition_boundaries`）。検証: `tests/test_punch.py` 追加で全17件通過。実レンダー（540x960・6秒・境界3.0秒）でOFF対比: 境界外0.5秒MAE 0.315（従来動作維持）、境界中心は輝度127.19→2.48・MAE 124.7（クロスフェード）、境界+0.3秒は輝度128.45→129.02でMAE 22.3（ズームのみで画素移動）
 - [ ] サムネイル書き出し（ベストフレーム＋タイトル焼き付け）と .srt 側車ファイル、概要欄テンプレート（UTM付きURL・ハッシュタグ）生成
 - [ ] A/Bバリアント（字幕スタイル2種・フック文言2種）の生成と比較用台帳連携（site-revenue-tools の ledger 形式）
 - [ ] 既存生成器（SmartAILife tools/shorts_generator）への統合パッチを `patches/` 以下に作成する（適用はしない）。環境変数フラグで無効化可能な形にし、1本の台本でオフライン検証した結果を記録する

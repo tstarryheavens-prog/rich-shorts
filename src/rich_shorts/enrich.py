@@ -88,6 +88,116 @@ def resolve_karaoke(karaoke: bool, word_timings, script_json: str):
     return bool(karaoke), None
 
 
+def resolve_scene_transitions(punch_in: bool, script_json: str) -> bool:
+    """Scene-boundary punch-in + crossfade on/off.
+
+    Explicit ``punch_in=True`` wins; otherwise a truthy ``punch_in`` /
+    ``scene_transitions`` / ``scene_punch`` key in the script JSON enables
+    it. Default False keeps the pre-existing chains byte-for-byte."""
+    if punch_in:
+        return True
+    try:
+        d = json.loads(Path(script_json).read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if isinstance(d, dict):
+        return any(bool(d.get(k)) for k in ("punch_in", "scene_transitions", "scene_punch"))
+    return False
+
+
+def valid_transition_boundaries(boundaries, dur: float, crossfade_sec: float) -> list[float]:
+    """Boundaries safely inside the video: the crossfade dip (centred on the
+    boundary) must fit, and near-duplicate boundaries are merged."""
+    half = max(0.0, crossfade_sec) / 2.0
+    out: list[float] = []
+    for b in sorted(float(x) for x in boundaries):
+        if not (half + 0.05 < b < dur - 0.25):
+            continue
+        if out and b - out[-1] < 0.6:
+            continue
+        out.append(round(b, 3))
+    return out
+
+
+def _probe_fps(path: str, default: float = 30.0) -> float:
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=r_frame_rate,avg_frame_rate",
+             "-of", "csv=p=0", path], capture_output=True, text=True, check=True).stdout.strip()
+        for rate in out.split(","):
+            rate = rate.strip()
+            if "/" in rate:
+                num, den = rate.split("/", 1)
+                den_f = float(den)
+                if den_f and float(num) > 0:
+                    return float(num) / den_f
+            elif rate and float(rate) > 0:
+                return float(rate)
+    except Exception:
+        pass
+    return default
+
+
+def _transition_chain(width: int, height: int, fps: float, boundaries: list[float],
+                      punch_zoom: float = 0.12, crossfade_sec: float = 0.30,
+                      ramp_sec: float = 0.12, settle_sec: float = 0.9) -> str:
+    """Filter fragment (no link labels) for scene-boundary transitions.
+
+    Punch-in: zoompan centred zoom ramps 1 -> 1+punch_zoom over ramp_sec
+    after each boundary, then eases back to 1.0 over settle_sec (the
+    expression is a sum of per-boundary pulses in output-frame units).
+    Crossfade: a multiplicative dip factor (1 outside, 0 at the boundary,
+    linear in/out over crossfade_sec) applied per-plane via geq. Chained
+    fade=t=out/t=in cannot do this on one stream (the out fade discards the
+    picture, the in fade then has nothing to fade back in -- verified by
+    render) and a true xfade needs per-scene source clips, which
+    enhance/compose do not have; the dip is the single-stream equivalent.
+    Returns empty string when there is nothing to do (punch_zoom<=0, no crossfade
+    and/or no valid boundaries), leaving the old chain untouched.
+    """
+    if not boundaries:
+        return ""
+    punch_zoom = max(0.0, punch_zoom)
+    crossfade_sec = max(0.0, crossfade_sec)
+    if punch_zoom <= 0 and crossfade_sec <= 0:
+        return ""
+    parts: list[str] = []
+    if punch_zoom > 0:
+        fps = fps if fps and fps > 0 else 30.0
+        ramp = max(1, round(ramp_sec * fps))
+        total = max(ramp + 1, round(settle_sec * fps))
+        terms = []
+        for b in boundaries:
+            bf = round(b * fps)
+            terms.append(
+                f"if(between(on,{bf},{bf + ramp - 1}),"
+                f"(on-{bf})/{max(ramp - 1, 1)},"
+                f"if(between(on,{bf + ramp},{bf + total}),"
+                f"1-(on-{bf + ramp})/{max(total - ramp, 1)},0))")
+        z = f"1+{punch_zoom:.4f}*(" + "+".join(terms) + ")"
+        parts.append(
+            f"scale={width * 2}:{height * 2}:flags=lanczos,"
+            f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+            f":d=1:fps={fps:.3f}:s={width}x{height}")
+    if crossfade_sec > 0:
+        half = crossfade_sec / 2.0
+        factors = []
+        for b in boundaries:
+            a = max(0.0, b - half)
+            factors.append(
+                f"if(between(T,{a:.3f},{b:.3f}),1-(T-{a:.3f})/{half:.3f},"
+                f"if(between(T,{b:.3f},{b + half:.3f}),(T-{b:.3f})/{half:.3f},1))")
+        f = "*".join(f"({x})" for x in factors)
+        parts.append("format=yuv420p")
+        parts.append(
+            f"geq=lum='lum(X,Y)*({f})'"
+            f":cb='128+(cb(X,Y)-128)*({f})'"
+            f":cr='128+(cr(X,Y)-128)*({f})':interpolation=nearest")
+    parts.append("format=yuv420p")
+    return ",".join(parts)
+
+
 def _esc_filter_path(p: str) -> str:
     return p.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
@@ -215,7 +325,9 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             source_url: str = "", source_label: str = "", loudnorm: bool = True,
             fmt: str = "mp4", cta_sec: float | None = None,
             burn_captions: bool = True, burn_overlays: bool = True,
-            karaoke: bool = False, word_timings=None) -> dict:
+            karaoke: bool = False, word_timings=None,
+            punch_in: bool = False, punch_zoom: float = 0.12,
+            crossfade_sec: float = 0.30) -> dict:
     """Enhance an existing rendered mp4.
 
     burn_captions=False: do not burn ASS captions (input already has
@@ -230,6 +342,12 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     JSON shapes, or a JSON file path; top-level script values also work)
     supplies real times; without it spans are estimated by width
     proportion over the scene spans (``word_timing_count`` is then 0).
+
+    punch_in=True (or script ``"punch_in": true``): at each scene
+    boundary, a centred punch-in zoom (``punch_zoom``, default +12%,
+    ramping in 0.12s and settling over 0.9s) plus a crossfade dip of
+    ``crossfade_sec`` seconds (default 0.30). Default False keeps the
+    previous chain exactly.
     """
     font = find_font(font)
     title, scenes = load_scenes(script_json)
@@ -240,6 +358,13 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     spans = _clip_last_span(spans, dur, effective_cta)
     caption_dialogues = 0
     karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
+    punch_on = resolve_scene_transitions(punch_in, script_json)
+    punch_zoom = min(0.5, max(0.0, punch_zoom))
+    crossfade_sec = min(1.0, max(0.0, crossfade_sec))
+    scene_bounds = [a for a, _ in spans[1:]]
+    trans_bounds = (valid_transition_boundaries(scene_bounds, dur, crossfade_sec)
+                    if punch_on else [])
+    fps = _probe_fps(input_mp4) if punch_on and punch_zoom > 0 else 30.0
     with tempfile.TemporaryDirectory() as td:
         if burn_captions:
             ass_path = os.path.join(td, "captions.ass")
@@ -255,7 +380,14 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
                               cta_sec=effective_cta,
                               burn_captions=burn_captions,
                               burn_overlays=burn_overlays)
-        graph = f"[0:v]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if loudnorm else f"[0:v]{vchain};\n[0:a]anull[aout]"
+        trans = (_transition_chain(width, height, fps, trans_bounds,
+                                   punch_zoom, crossfade_sec) if punch_on else "")
+        if trans:
+            graph = (f"[0:v]{trans}[vsrc];\n[vsrc]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+                     if loudnorm else
+                     f"[0:v]{trans}[vsrc];\n[vsrc]{vchain};\n[0:a]anull[aout]")
+        else:
+            graph = f"[0:v]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if loudnorm else f"[0:v]{vchain};\n[0:a]anull[aout]"
         Path(td, "graph.txt").write_text(graph, encoding="utf-8")
         _run(["ffmpeg", "-y", "-i", os.path.abspath(input_mp4),
               "-filter_complex_script", "graph.txt",
@@ -267,6 +399,11 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             "burn_overlays": burn_overlays,
             "karaoke": bool(karaoke_on and burn_captions),
             "word_timing_count": len(timings) if timings else 0,
+            "punch_in": bool(punch_on),
+            "punch_zoom": punch_zoom if punch_on else 0.0,
+            "crossfade_sec": crossfade_sec if punch_on else 0.0,
+            "scene_boundaries": [round(b, 2) for b in scene_bounds],
+            "transition_boundaries": trans_bounds,
             "caption_dialogues": caption_dialogues}
 
 
@@ -274,7 +411,9 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             font: str | None = None, source_url: str = "", source_label: str = "",
             width: int = 1080, height: int = 1920, fps: int = 30, fmt: str = "mp4",
             cta_sec: float | None = None,
-            karaoke: bool = False, word_timings=None) -> dict:
+            karaoke: bool = False, word_timings=None,
+            punch_in: bool = False, punch_zoom: float = 0.12,
+            crossfade_sec: float = 0.30) -> dict:
     if cta_sec is None:
         cta_sec = 8.0 if width > height else 2.5  # long-form end card runs longer
     font = find_font(font)
@@ -288,6 +427,11 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     spans = _clip_last_span(spans, dur, cta_sec)
     karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
     boundaries = [a for a, _ in spans[1:]]
+    punch_on = resolve_scene_transitions(punch_in, script_json)
+    punch_zoom = min(0.5, max(0.0, punch_zoom))
+    crossfade_sec = min(1.0, max(0.0, crossfade_sec))
+    trans_bounds = (valid_transition_boundaries(boundaries, dur, crossfade_sec)
+                    if punch_on else [])
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
@@ -306,8 +450,13 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
         )
         vchain = _video_chain(width, height, dur, "captions.ass", title,
                               source_label or title, source_url, cta_sec=cta_sec)
+        trans = (_transition_chain(width, height, float(fps), trans_bounds,
+                                   punch_zoom, crossfade_sec) if punch_on else "")
+        if trans:
+            bgchain = bgchain[:-len("[bg]")] + "[bgraw]"
         graph = ";\n".join([
             bgchain,
+            *([f"[bgraw]{trans}[bg]"] if trans else []),
             f"[bg]{vchain}",
             "[1:a]asplit=2[voice][vkey]",
             f"[2:a]atrim=0:{dur:.3f},asetpts=N/SR/TB[bgm]",
@@ -329,4 +478,8 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4,
             "karaoke": bool(karaoke_on),
-            "word_timing_count": len(timings) if timings else 0}
+            "word_timing_count": len(timings) if timings else 0,
+            "punch_in": bool(punch_on),
+            "punch_zoom": punch_zoom if punch_on else 0.0,
+            "crossfade_sec": crossfade_sec if punch_on else 0.0,
+            "transition_boundaries": trans_bounds}
