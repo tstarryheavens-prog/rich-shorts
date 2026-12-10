@@ -1,8 +1,10 @@
 """Caption timing: scene boundaries from voice silence or narration lengths."""
 from __future__ import annotations
 
+import bisect
 import re
 import subprocess
+from dataclasses import dataclass
 
 
 def probe_duration(path: str) -> float:
@@ -288,8 +290,281 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
     return motion + "\\N".join(rendered)
 
 
+@dataclass(frozen=True)
+class WordTiming:
+    """One timed word/token span (seconds) from a TTS provider."""
+    text: str
+    start: float
+    end: float
+
+
+def _timing_from_item(item) -> WordTiming | None:
+    if isinstance(item, WordTiming):
+        t = item
+    elif isinstance(item, (list, tuple)):
+        if len(item) < 3:
+            return None
+        a, b, c = item[0], item[1], item[2]
+        if isinstance(a, str):
+            text, start, end = a, b, c
+        elif isinstance(c, str):
+            start, end, text = a, b, c
+        else:
+            return None
+        try:
+            t = WordTiming(str(text).strip(), float(start), float(end))
+        except (TypeError, ValueError):
+            return None
+    elif isinstance(item, dict):
+        text = item.get("word") or item.get("text") or item.get("token") or ""
+        start = next((item[k] for k in ("start", "start_time", "startTime", "begin", "offset", "from")
+                      if k in item), None)
+        end = next((item[k] for k in ("end", "end_time", "endTime", "finish", "to")
+                    if k in item), None)
+        if end is None and start is not None and "duration" in item:
+            try:
+                end = float(start) + float(item["duration"])
+            except (TypeError, ValueError):
+                return None
+        try:
+            t = WordTiming(str(text).strip(), float(start), float(end))
+        except (TypeError, ValueError):
+            return None
+    else:
+        return None
+    if not t.text:
+        return None
+    start = max(0.0, t.start)
+    end = max(start + 0.01, t.end)  # clamp zero-length spans from rounded timestamps
+    return WordTiming(t.text, start, end)
+
+
+def normalize_word_timings(data) -> list[WordTiming]:
+    """Normalize TTS word-timestamp JSON of many shapes to sorted WordTimings.
+
+    Accepted: a flat list of {word|text, start|start_time|offset,
+    end|end_time|duration} dicts (also [text, start, end] triples), or a
+    dict/list nesting them under words/segments/utterances (e.g. the
+    {segments: [{words: [...]}]} shape of faster-whisper / Irodori-style
+    segment responses). Invalid items are dropped; result is time-sorted.
+    """
+    out: list[WordTiming] = []
+
+    def add(item) -> None:
+        t = _timing_from_item(item)
+        if t is not None:
+            out.append(t)
+
+    def walk(d) -> None:
+        if d is None:
+            return
+        if isinstance(d, WordTiming):
+            add(d); return
+        if isinstance(d, dict):
+            for key in ("words", "word_timings", "wordTimestamps", "timestamps", "tokens"):
+                if isinstance(d.get(key), list):
+                    for it in d[key]:
+                        walk(it)
+                    return
+            for key in ("segments", "utterances", "sentences", "chunks"):
+                if isinstance(d.get(key), list):
+                    for seg in d[key]:
+                        walk(seg)
+                    return
+            add(d); return
+        if isinstance(d, (list, tuple)):
+            # a single [text, start, end] triple passed as the whole input
+            if len(d) == 3 and isinstance(d[0], str):
+                try:
+                    float(d[1]); float(d[2])
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    add(d); return
+            for it in d:
+                walk(it)
+
+    walk(data)
+    out.sort(key=lambda t: (t.start, t.end))
+    return out
+
+
+def load_word_timings(path: str) -> list[WordTiming]:
+    """Load and normalize a word-timestamp JSON file (see normalize_word_timings)."""
+    import json
+    from pathlib import Path as _P
+    return normalize_word_timings(json.loads(_P(path).read_text(encoding="utf-8")))
+
+
+def estimate_word_spans(text: str, start: float, end: float) -> list[WordTiming]:
+    """Fallback word spans: tokenize_units() phrases split proportionally to
+    display width over [start, end] (the existing char-proportion fallback,
+    refined to phrase units). First span starts exactly at `start`, last
+    ends exactly at `end`."""
+    clean = re.sub(r"\s+", " ", text).strip()
+    units = tokenize_units(clean)
+    if not units:
+        return []
+    weights = [max(0.01, _w(u)) for u in units]
+    total_w = sum(weights)
+    dur = max(0.0, end - start)
+    out: list[WordTiming] = []
+    acc = 0.0
+    for u, w in zip(units, weights):
+        a = start + dur * acc / total_w
+        acc += w
+        b = start + dur * acc / total_w
+        out.append(WordTiming(u, a, b))
+    out[-1] = WordTiming(out[-1].text, out[-1].start, start + dur)
+    return out
+
+
+def word_spans_for_text(text: str, start: float, end: float,
+                        word_timings: list[WordTiming] | None = None) -> list[WordTiming]:
+    """Word spans for one sentence within [start, end].
+
+    With TTS timings overlapping the interval: if their concatenated text
+    matches the sentence (ignoring whitespace), every phrase unit borrows
+    its times by character-offset interpolation inside the timing that
+    covers it -- so TTS word tokenization may differ from tokenize_units().
+    Otherwise (e.g. kana readings vs kanji script) fall back to width-
+    proportional estimates clamped to the overlapping timings' bounds.
+    Without usable timings: estimate_word_spans() over [start, end].
+    Spans are monotonic, clipped to [start, end] widened only by the
+    timings' own bounds in the mismatch branch (caller clamps to scene)."""
+    clean = re.sub(r"\s+", " ", text).strip()
+    units = tokenize_units(clean)
+    if not units:
+        return []
+    if not word_timings:
+        return estimate_word_spans(clean, start, end)
+    cand = [t for t in word_timings if t.end > start and t.start < end]
+    if not cand:
+        return estimate_word_spans(clean, start, end)
+    norm = lambda s: re.sub(r"\s+", "", s)
+    concat_norm = norm("".join(t.text for t in cand))
+    if concat_norm and concat_norm == norm(clean):
+        cum: list[int] = []
+        acc = 0
+        for t in cand:
+            acc += len(norm(t.text))
+            cum.append(acc)
+
+        def time_at(npos: float) -> float:
+            if npos <= 0:
+                return cand[0].start
+            if npos >= cum[-1]:
+                return cand[-1].end
+            i = bisect.bisect_right(cum, npos)
+            seg_start_n = cum[i - 1] if i else 0
+            seg_len = cum[i] - seg_start_n
+            frac = (npos - seg_start_n) / seg_len if seg_len else 0.0
+            t = cand[i]
+            return t.start + frac * (t.end - t.start)
+
+        spans: list[WordTiming] = []
+        pos = 0  # char offset in clean
+        npos = 0  # non-whitespace offset in clean
+        for u in units:
+            u_n0 = npos
+            npos += len(norm(u))
+            pos += len(u)
+            spans.append(WordTiming(u, time_at(u_n0), time_at(npos)))
+        # enforce monotonic non-decreasing starts/ends
+        fixed: list[WordTiming] = []
+        prev_end = spans[0].start
+        for sp in spans:
+            a = max(sp.start, prev_end)
+            b = max(sp.end, a + 0.01)
+            fixed.append(WordTiming(sp.text, a, b))
+            prev_end = b
+        return fixed
+    s2, e2 = max(start, cand[0].start), min(end, cand[-1].end)
+    if e2 <= s2:
+        return estimate_word_spans(clean, start, end)
+    return estimate_word_spans(clean, s2, e2)
+
+
+def _karaoke_text(clines: list[str], spans: list[WordTiming], sentence: str,
+                  ev_start: float, base_fs: int, emph_fs: int,
+                  cx: int, y_anchor: int, dy: int = 48) -> str | None:
+    """ASS dialogue text with \\kf karaoke sweeps: each phrase piece gets
+    {\\kf<centiseconds>} for its speech duration relative to ev_start, so
+    libass fills it from SecondaryColour (highlight) to PrimaryColour.
+    Pieces are the unit/line fragments of the wrapped lines (hard-split
+    units share their duration width-proportionally). Returns None when
+    lines/units do not exactly partition the sentence (caller falls back
+    to style_chunk)."""
+    if "".join(clines) != sentence or "".join(s.text for s in spans) != sentence:
+        return None
+    motion = (f"{{\\move({cx},{y_anchor + dy},{cx},{y_anchor})\\fad(90,110)"
+              f"\\fscx115\\fscy115\\t(0,180,\\fscx100\\fscy100)\\fs{base_fs}}}")
+    emph = [m.span() for m in EMPH_RE.finditer(sentence)]
+    # unit char ranges
+    unit_ranges: list[tuple[int, int, WordTiming]] = []
+    off = 0
+    for sp in spans:
+        unit_ranges.append((off, off + len(sp.text), sp))
+        off += len(sp.text)
+
+    def char_time(sp: WordTiming, ua: int, pos: int) -> float:
+        # width-weighted position of sentence char `pos` inside its unit
+        seg = sp.text
+        k = pos - ua
+        tot = _w(seg) or 1.0
+        return sp.start + (_w(seg[:k]) / tot) * (sp.end - sp.start)
+
+    pieces: list[tuple[int, str, float, float, bool]] = []  # line_idx, text, t0, t1, emph
+    line_off = 0
+    for li, line in enumerate(clines):
+        le = line_off + len(line)
+        for ua, ub, sp in unit_ranges:
+            a, b = max(ua, line_off), min(ub, le)
+            if a >= b:
+                continue
+            is_emph = any(a < eb and b > ea for ea, eb in emph)
+            pieces.append((li, sentence[a:b], char_time(sp, ua, a), char_time(sp, ua, b), is_emph))
+        line_off = le
+    rendered: list[str] = []
+    cur_line = -1
+    parts: list[str] = []
+    # cumulative centisecond rounding so piece durations sum to the span
+    prev_cs = int(round((pieces[0][2] - ev_start) * 100)) if pieces else 0
+    prev_cs = max(0, prev_cs)
+    for li, txt, t0, t1, is_emph in pieces:
+        if li != cur_line:
+            if parts:
+                rendered.append("".join(parts))
+            parts = []
+            cur_line = li
+        end_cs = max(prev_cs, int(round((t1 - ev_start) * 100)))
+        cs = end_cs - prev_cs
+        prev_cs = end_cs
+        esc = txt.replace("{", "\\{").replace("}", "\\}")
+        if is_emph:
+            parts.append(f"{{\\kf{cs}\\fs{emph_fs}}}{esc}{{\\fs{base_fs}}}")
+        else:
+            parts.append(f"{{\\kf{cs}}}{esc}")
+    if parts:
+        rendered.append("".join(parts))
+    return motion + "\\N".join(rendered)
+
+
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
-             width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic") -> str:
+             width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic",
+             karaoke: bool = False, word_timings=None) -> str:
+    # karaoke=True (or word_timings given): per-phrase \kf highlight sweeps.
+    # word_timings accepts raw TTS JSON shapes, a list[WordTiming], or a
+    # JSON file path; None means estimate spans by width proportion.
+    timings: list[WordTiming] | None = None
+    if word_timings is not None:
+        if isinstance(word_timings, str):
+            timings = load_word_timings(word_timings)
+        else:
+            timings = normalize_word_timings(word_timings)
+        karaoke = True
+    if timings is not None and not timings:
+        timings = None
     # fontsize: big like portrait, but capped by height so landscape lines
     # stay wide (1920x1080 -> 120px, per_line ~14) instead of 240px/7chars
     fontsize = max(34, min(width // 8, height // 9))
@@ -371,9 +646,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 fs_ev = max(width // 20, int(usable_w / max_line_em))
                 emph_ev = int(fs_ev * 1.25)
             nxt = b if i == len(sentences) - 1 else cur_t + (b - eff_a) * sent_w / total_w
+            rendered: str | None = None
+            ev_a, ev_b = cur_t, nxt
+            if karaoke:
+                wspans = word_spans_for_text(sent, cur_t, nxt, timings)
+                if wspans:
+                    if timings:
+                        # true TTS times win: event spans the spoken words,
+                        # clamped to the scene span so events never overlap
+                        # the neighbouring scene's block
+                        ev_a = max(0.0, wspans[0].start)
+                        ev_b = max(ev_a + 0.1, min(wspans[-1].end, b)) if b > ev_a else nxt
+                    rendered = _karaoke_text(clines, wspans, sent, ev_a,
+                                             fs_ev, emph_ev, width // 2, height - margin_v)
+            if rendered is None:
+                rendered = style_chunk(clines, fs_ev, emph_ev, width // 2, height - margin_v)
             lines.append(
-                f"Dialogue: 0,{_ts(cur_t)},{_ts(nxt)},Caption,,0,0,0,,"
-                f"{style_chunk(clines, fs_ev, emph_ev, width // 2, height - margin_v)}\n"
+                f"Dialogue: 0,{_ts(ev_a)},{_ts(ev_b)},Caption,,0,0,0,,"
+                f"{rendered}\n"
             )
             cur_t = nxt
     with open(path, "w", encoding="utf-8") as f:

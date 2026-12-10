@@ -20,7 +20,7 @@
 - [x] 2026-12-11: enhanceに `--no-burn-captions`（ASS字幕の焼き付け無効化）／`--no-burn-overlays`（フック・CTAの焼き付け無効化）を追加。既定は従来どおり焼き付け有効、無効化時もloudnorm・プログレスバー・48kHz/faststartは維持し、戻り値に `burn_captions`/`burn_overlays`/`caption_dialogues` を返す。テスト追加（フィルタチェーンの構成検証＋API/CLI実レンダー）で全7件通過。V4と同一台本（`n11ceaf653bb5`、generator中間物sha256一致品を入力）で再レンダーし検証: 既定ASS Dialogue 9件→無効化時0件、映像チェーン `subtitles=` 1→0・`drawtext=` 3→0・CTA暗転1→0（プログレス区画20は維持）、25s抽出フレーム `renders/v4b_frame.jpg` で二重表示解消を確認（V4版25sフレームと対比）。出力 `renders/v4b_n11ceaf653bb5.mp4`（51.549s、h264 1080x1920、aac 48kHz/2ch、faststart有）
 
 ## 次段（未着手）
-- [ ] 単語単位カラオケ字幕: TTSのタイムスタンプ（Irodori応答/分割合成の区間）を取り込み、読まれている単語をハイライトするASS（\\kf）生成
+- [x] 2026-12-11: 単語単位カラオケ字幕: `captions.make_ass(karaoke=True, word_timings=...)` で文節単位ASS `\kf` 生成。TTSタイムスタンプは `word`/`text`・`start`/`start_time`/`offset`・`end`/`end_time`/`duration` の揺れと `segments[].words` 形式に対応し、連結テキスト一致時は文字オフセット補間で文節区間に割り当て（不一致時は区間境界のみ実時間）。タイムスタンプ無しは既存の文字数比例フォールバックを文節単位に推定。API（`enrich.enhance/compose` の `karaoke`/`word_timings`、台本埋め込み `word_timings`/`karaoke:true` も可）・CLI（`--karaoke`/`--word-timings`）に組み込み、戻り値に `karaoke`/`word_timing_count` を追加。検証: `tests/test_karaoke.py` 追加で全12件通過（`\kf` 合計=区間100分の1秒・実時間反映、API/CLI/compose実レンダー）、実フレームでハイライト色遷移を確認（0.7s黄色画素3965→3.0s 290・白色化）
 - [ ] シーン境界パンチインズーム＋クロスフェード（enhanceモードでも可能な映像側リッチ化）
 - [ ] サムネイル書き出し（ベストフレーム＋タイトル焼き付け）と .srt 側車ファイル、概要欄テンプレート（UTM付きURL・ハッシュタグ）生成
 - [ ] A/Bバリアント（字幕スタイル2種・フック文言2種）の生成と比較用台帳連携（site-revenue-tools の ledger 形式）

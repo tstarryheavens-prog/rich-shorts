@@ -7,6 +7,7 @@ YouTube Shorts（縦動画）をリッチにする後処理／合成レイヤー
 ## Features (v0.1.0)
 
 - **同期字幕**: 台本JSONのシーン文を、ナレーション音声の無音区間で区切ったタイミングに焼き付け（ASS）。声ナシの既存mp4には文字数比例で配置。ShortsのUIに被らない下限マージン＋右レール回避の左右マージン入り
+- **カラオケ字幕**: `--karaoke` で文節単位のハイライト（ASS `\kf`）。TTSタイムスタンプJSONがあれば実時間、無ければ文字数比例で推定
 - **フック表示**: 冒頭2秒にタイトルを大きく表示してフェードアウト
 - **CTAエンドカード**: 最後2.5秒に半透明パネル＋ラベル＋出典URLを表示
 - **プログレスバー**: 上部に経過バー
@@ -31,6 +32,29 @@ rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
 ```
 
 台本JSONは `{"title": "...", "scenes": [{"narration": "..."}, ...]}` 形式（`spoken_narration` も可）。
+
+## Karaoke captions（単語単位ハイライト）
+
+`--karaoke` を付けると、読まれている文節がASSの `\kf` で順にハイライト（黄色から白へ塗りつぶし）される字幕になります。`enhance` / `compose` の両方で使え、APIでは `karaoke=True` です。
+
+```bash
+# タイムスタンプ無し: 既存の文字数比例フォールバックで文節区間を推定
+rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 --karaoke
+
+# TTSのタイムスタンプJSONを渡す（実時間でハイライト。--karaoke は自動で有効化）
+rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
+  --script script.json --out short_rich.mp4 --word-timings timings.json
+```
+
+タイムスタンプJSONは単語ごとの開始・終了秒のリストです。キーは `word`/`text`、`start`/`start_time`/`offset`、`end`/`end_time`/`duration` の揺れと、faster-whisper / Irodori 系の `{"segments": [{"words": [...]}]}` 形式に対応します。
+
+```json
+[{"word": "今日は", "start": 0.2, "end": 1.2},
+ {"word": "良い天気", "start": 1.2, "end": 3.0},
+ {"word": "です。", "start": 3.0, "end": 4.0}]
+```
+
+台本JSONのトップレベルに `"word_timings": [...]`（または `"wordTimestamps"`）を埋め込むか `"karaoke": true` を付けても同じ効果です。TTS側の単語分割が文節とずれていても、連結テキストが一致する場合は文字オフセットで補間して文節区間に割り当てます（読み仮名などテキストが一致しない場合は区間境界だけ実時間を使います）。戻り値の `karaoke` / `word_timing_count`（推定のみの場合は0）で確認できます。
 
 フォントは丸みのある崩した感じの **Zen Maru Gothic Bold**（同梱・OFL、`assets/fonts/`）を既定とし、ASSのフォント名解決には fontconfig が使われます（同梱フォントを `~/.local/share/fonts` 等へ入れて `fc-cache` してください）。`--font` / `RICH_SHORTS_FONT` で差し替え可能です。
 

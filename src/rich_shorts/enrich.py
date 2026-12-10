@@ -60,6 +60,34 @@ def load_scenes(script_path: str) -> tuple[str, list[dict]]:
     return title, scenes
 
 
+def resolve_karaoke(karaoke: bool, word_timings, script_json: str):
+    """Resolve karaoke mode + timings for enhance/compose.
+
+    Precedence: explicit word_timings argument (list/dict of TTS timings,
+    or a JSON file path) > timings embedded in the script JSON
+    (top-level word_timings/wordTimestamps/karaoke_timings) > script
+    `"karaoke": true` / --karaoke flag with estimated spans.
+    Returns (enabled, timings_or_None)."""
+    if word_timings is not None:
+        if isinstance(word_timings, (str, os.PathLike)):
+            timings = cap.load_word_timings(str(word_timings))
+        else:
+            timings = cap.normalize_word_timings(word_timings)
+        return True, (timings or None)
+    try:
+        d = json.loads(Path(script_json).read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    if isinstance(d, dict):
+        for key in ("word_timings", "wordTimestamps", "karaoke_timings"):
+            if d.get(key) is not None:
+                timings = cap.normalize_word_timings(d[key])
+                return True, (timings or None)
+        if d.get("karaoke"):
+            karaoke = True
+    return bool(karaoke), None
+
+
 def _esc_filter_path(p: str) -> str:
     return p.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
 
@@ -186,7 +214,8 @@ def _encode_args(fmt: str) -> list[str]:
 def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
             source_url: str = "", source_label: str = "", loudnorm: bool = True,
             fmt: str = "mp4", cta_sec: float | None = None,
-            burn_captions: bool = True, burn_overlays: bool = True) -> dict:
+            burn_captions: bool = True, burn_overlays: bool = True,
+            karaoke: bool = False, word_timings=None) -> dict:
     """Enhance an existing rendered mp4.
 
     burn_captions=False: do not burn ASS captions (input already has
@@ -195,6 +224,12 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     burn_overlays=False: do not burn the hook text / CTA end card.
     Loudnorm, the progress bar and the 48kHz/faststart encoding are
     unaffected by either flag. Defaults (True/True) keep the old behavior.
+
+    karaoke=True: per-phrase \\kf highlight sweeps in the ASS (result
+    ``karaoke``/``word_timing_count``). word_timings (raw TTS timestamp
+    JSON shapes, or a JSON file path; top-level script values also work)
+    supplies real times; without it spans are estimated by width
+    proportion over the scene spans (``word_timing_count`` is then 0).
     """
     font = find_font(font)
     title, scenes = load_scenes(script_json)
@@ -204,11 +239,13 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     effective_cta = cta_sec if cta_sec is not None else (8.0 if width > height else 2.5)
     spans = _clip_last_span(spans, dur, effective_cta)
     caption_dialogues = 0
+    karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
     with tempfile.TemporaryDirectory() as td:
         if burn_captions:
             ass_path = os.path.join(td, "captions.ass")
             cap.make_ass(ass_path, scenes, spans, width, height,
-                         font_name=font_family_for(font))
+                         font_name=font_family_for(font),
+                         karaoke=karaoke_on, word_timings=timings)
             caption_dialogues = sum(
                 1 for l in Path(ass_path).read_text(encoding="utf-8").splitlines()
                 if l.startswith("Dialogue:"))
@@ -228,13 +265,16 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes),
             "out": out_mp4, "burn_captions": burn_captions,
             "burn_overlays": burn_overlays,
+            "karaoke": bool(karaoke_on and burn_captions),
+            "word_timing_count": len(timings) if timings else 0,
             "caption_dialogues": caption_dialogues}
 
 
 def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
             font: str | None = None, source_url: str = "", source_label: str = "",
             width: int = 1080, height: int = 1920, fps: int = 30, fmt: str = "mp4",
-            cta_sec: float | None = None) -> dict:
+            cta_sec: float | None = None,
+            karaoke: bool = False, word_timings=None) -> dict:
     if cta_sec is None:
         cta_sec = 8.0 if width > height else 2.5  # long-form end card runs longer
     font = find_font(font)
@@ -246,11 +286,12 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     counts = [_n_sentences(str(s.get("narration") or s.get("spoken_narration") or "")) for s in scenes]
     spans = cap.segment_times(scenes, dur, voice_wav=voice_wav, expected_groups=sum(counts))
     spans = _clip_last_span(spans, dur, cta_sec)
+    karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
     boundaries = [a for a, _ in spans[1:]]
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
-                     font_name=font_family_for(font))
+                     font_name=font_family_for(font), karaoke=karaoke_on, word_timings=timings)
         _write_pops(os.path.join(td, "pops.wav"), dur, boundaries)
         _prepare_tmp(td, font, title, source_label or title, source_url)
         zoom_expr = f"1+0.07*on/({fps}*{dur:.2f})"
@@ -286,4 +327,6 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
               "-t", f"{dur:.3f}", *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
-            "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4}
+            "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4,
+            "karaoke": bool(karaoke_on),
+            "word_timing_count": len(timings) if timings else 0}
