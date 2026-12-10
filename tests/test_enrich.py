@@ -116,6 +116,15 @@ class TestRichShorts(unittest.TestCase):
             self.assertEqual(res2["mode"], "enhance")
             self.assertEqual(_probe_streams(out2), {"video", "audio"})
 
+            out3 = d / "rich3.webm"
+            enrich.compose(str(bg), str(voice), str(bgm), str(script), str(out3),
+                           source_url="https://example.com/a", width=540, height=960, fmt="webm")
+            codecs = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                 "-of", "csv=p=0", str(out3)], capture_output=True, text=True, check=True).stdout
+            self.assertIn("vp9", codecs)
+            self.assertIn("opus", codecs)
+
 
 if __name__ == "__main__":
     unittest.main()

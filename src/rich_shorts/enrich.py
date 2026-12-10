@@ -150,8 +150,19 @@ def _prepare_tmp(workdir: str, font: str, hook: str, cta_label: str, cta_url: st
         Path(workdir, name).write_text(text or " ", encoding="utf-8")
 
 
+def _encode_args(fmt: str) -> list[str]:
+    if fmt == "webm":
+        return ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "30", "-pix_fmt", "yuv420p",
+                "-deadline", "good", "-cpu-used", "2", "-row-mt", "1",
+                "-c:a", "libopus", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart"]
+
+
 def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
-            source_url: str = "", source_label: str = "", loudnorm: bool = True) -> dict:
+            source_url: str = "", source_label: str = "", loudnorm: bool = True,
+            fmt: str = "mp4") -> dict:
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(input_mp4)
@@ -167,16 +178,15 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
         Path(td, "graph.txt").write_text(graph, encoding="utf-8")
         _run(["ffmpeg", "-y", "-i", os.path.abspath(input_mp4),
               "-filter_complex_script", "graph.txt",
-              "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium",
-              "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-              "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
+              "-map", "[vout]", "-map", "[aout]",
+              *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
     return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes), "out": out_mp4}
 
 
 def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
             font: str | None = None, source_url: str = "", source_label: str = "",
-            width: int = 1080, height: int = 1920, fps: int = 30) -> dict:
+            width: int = 1080, height: int = 1920, fps: int = 30, fmt: str = "mp4") -> dict:
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(voice_wav) + 0.4
@@ -218,9 +228,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
               "-i", os.path.join(td, "pops.wav"),
               "-filter_complex_script", "graph.txt",
               "-map", "[vout]", "-map", "[aout]",
-              "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-              "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
+              "-t", f"{dur:.3f}", *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4}
