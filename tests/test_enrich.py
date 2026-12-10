@@ -87,6 +87,13 @@ class TestRichShorts(unittest.TestCase):
             plines = cap.wrap_units(punits, 7)
             self.assertTrue(any("Remo E2" in l for l in plines))
             self.assertTrue(any("RTX 4070 Ti SUPER" in l for l in plines))
+            # 数文字だけ残る場合は前行に寄せる（孤児行にしない）
+            scrap = cap.wrap_units(["あいうえおかき", "くけこ"], 8)
+            self.assertEqual(scrap, ["あいうえおかきくけこ"])
+            # 句読点は行頭に来ない
+            punct = cap.wrap_units(["あいうえお", "、かきくけ"], 5)
+            self.assertTrue(all(not l.startswith("、") for l in punct))
+            self.assertEqual(punct, ["あいうえお、かきくけ"])
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:

@@ -166,10 +166,19 @@ def tokenize_units(text: str) -> list[str]:
 def wrap_units(units: list[str], max_w: float) -> list[str]:
     """Greedy fill lines/chunks by display width without breaking units.
     Units up to 1.8x max_w (product names) go on their own line unsplit;
-    longer units are hard-split with kinsoku adjustments."""
+    longer units are hard-split with kinsoku adjustments. A trailing scrap
+    of a few characters is pulled onto the previous line (slight overflow)
+    instead of becoming an orphan line, and a line never starts with
+    closing punctuation."""
+    suffix_w = [0.0] * (len(units) + 1)
+    for i in range(len(units) - 1, -1, -1):
+        suffix_w[i] = suffix_w[i + 1] + _w(units[i])
     out: list[str] = []
     cur = ""
-    for u in units:
+    for idx, u in enumerate(units):
+        if cur and _w(cur) + _w(u) > max_w and suffix_w[idx] <= 3.5:
+            cur += "".join(units[idx:])  # 数文字残りなら前行に寄せる
+            break
         if _w(u) > max_w and _w(u) <= max_w * 1.8:
             if cur:
                 out.append(cur); cur = ""
@@ -197,7 +206,14 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
             cur += u
     if cur:
         out.append(cur)
-    return out
+    # 句読点で行頭に来る行は前行へ寄せる（禁則）
+    merged: list[str] = []
+    for line in out:
+        if merged and line[:1] in "、。！？・ーっゃゅょゎ々）」』】.,":
+            merged[-1] += line
+        else:
+            merged.append(line)
+    return merged
 
 
 def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
