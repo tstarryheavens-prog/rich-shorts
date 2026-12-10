@@ -131,6 +131,8 @@ def tokenize_units(text: str) -> list[str]:
             m = UNIT_SUFFIX.match(text[j:])
             if m:
                 j += len(m.group(0))
+            while j < n and text[j] in "、。！？":
+                j += 1  # trailing punctuation stays with the product name
             units.append(text[i:j]); i = j; continue
         if ch.isdigit():
             j = i + 1
@@ -145,9 +147,9 @@ def tokenize_units(text: str) -> list[str]:
             if text[j] in "、。！？":
                 found = j + 1
                 break
-            if j - i >= 2:
+            if j - i >= 1:
                 for p in PARTICLES:
-                    if text.startswith(p, j):
+                    if text.startswith(p, j) and (j + len(p)) - i >= 2:
                         found = j + len(p)
                         break
                 if found:  # swallow a following secondary particle: のが/には/とは…
@@ -155,6 +157,8 @@ def tokenize_units(text: str) -> list[str]:
                         if text.startswith(p2, found):
                             found += len(p2)
                             break
+                    while found < n and text[found] in "、。！？":
+                        found += 1  # trailing punctuation stays with this unit
                     break
             j += 1
         if found is None:
@@ -177,7 +181,7 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
     out: list[str] = []
     cur = ""
     for idx, u in enumerate(units):
-        if cur and _w(cur) + _w(u) > max_w and suffix_w[idx] <= 4.5 \
+        if cur and _w(cur) + _w(u) > max_w + 1.0 and suffix_w[idx] <= 4.5 \
                 and _w(cur) + suffix_w[idx] <= max_w + 3.0:
             cur += "".join(units[idx:])  # 数文字残りなら前行に寄せる
             break
@@ -202,7 +206,7 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
                 out.append(u[:k]); u = u[k:]
             cur = u
             continue
-        if cur and _w(cur) + _w(u) > max_w:
+        if cur and _w(cur) + _w(u) > max_w + 1.0:  # +1 char soft overflow packs bunsetsu better
             out.append(cur); cur = u
         else:
             cur += u
@@ -268,22 +272,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(scene.get("narration") or scene.get("spoken_narration") or "")
         if not text:
             continue
-        # phrase-unit chunking: breaks land between bunsetsu, never inside a word
+        # 一文 = 1 event block (never split a sentence across caption events);
+        # long sentences shrink slightly so the block fits in <=3 lines.
         clean = re.sub(r"\s+", " ", text).strip()
-        units = tokenize_units(clean)
-        chunk_strs = wrap_units(units, chunk_max) or [clean]
-        chunk_lines = [wrap_units(tokenize_units(c), per_line) for c in chunk_strs]
-        # weighted timing (by chunk display width) with a small lead-in so
-        # captions appear together with speech onset, not after it
-        eff_a = max(0.0, a - 0.15)
-        weights = [max(1.0, _w(c)) for c in chunk_strs]
+        sentences = [s for s in re.split(r"(?<=[。！？])", clean) if s]
+        weights = [max(1.0, _w(s)) for s in sentences]
         total_w = sum(weights)
+        eff_a = max(0.0, a - 0.15)  # lead-in: appear with speech onset
         cur_t = eff_a
-        for i, (chunk, clines) in enumerate(zip(chunk_strs, chunk_lines)):
-            nxt = b if i == len(chunk_strs) - 1 else cur_t + (b - eff_a) * weights[i] / total_w
+        for i, sent in enumerate(sentences):
+            sent_w = weights[i]
+            per_line_ev = max(per_line, -(-int(sent_w * 10) // 30))  # ceil(sent_w/3)
+            fs_ev = min(fontsize, max(width // 20, int((width - 2 * margin_lr) / per_line_ev)))
+            emph_ev = int(fs_ev * 1.25)
+            clines = wrap_units(tokenize_units(sent), per_line_ev)
+            nxt = b if i == len(sentences) - 1 else cur_t + (b - eff_a) * sent_w / total_w
             lines.append(
                 f"Dialogue: 0,{_ts(cur_t)},{_ts(nxt)},Caption,,0,0,0,,"
-                f"{style_chunk(clines, fontsize, emph_fs, width // 2, height - margin_v)}\n"
+                f"{style_chunk(clines, fs_ev, emph_ev, width // 2, height - margin_v)}\n"
             )
             cur_t = nxt
     with open(path, "w", encoding="utf-8") as f:

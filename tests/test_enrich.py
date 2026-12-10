@@ -60,8 +60,8 @@ class TestRichShorts(unittest.TestCase):
             cap.make_ass(p, scenes, [(0.0, 10.0), (10.0, 20.0)], 540, 960)
             lines = Path(p).read_text(encoding="utf-8").splitlines()
             dialogues = [l for l in lines if l.startswith("Dialogue:")]
-            # fontsize width//8; per_line=7, chunk<=14: 90 chars -> 7 chunks + 1 short = 8 events
-            self.assertEqual(len(dialogues), 8)
+            # one sentence = one caption block: 90-char single "sentence" -> 1 event + short scene = 2
+            self.assertEqual(len(dialogues), 2)
             self.assertTrue(all(l.count("Dialogue:") == 1 for l in dialogues))
             style = [l for l in lines if l.startswith("Style: Caption,")][0]
             self.assertEqual(int(style.split(",")[2]), 540 // 8)  # very big captions
