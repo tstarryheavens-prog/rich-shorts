@@ -115,9 +115,19 @@ def tokenize_units(text: str) -> list[str]:
             j = n - 1 if j < 0 else j
             units.append(text[i:j + 1]); i = j + 1; continue
         if ch.isascii() and ch.isalnum():
-            j = i + 1
-            while j < n and text[j].isascii() and (text[j].isalnum() or text[j] in ".,%/-"):
-                j += 1
+            # multi-token product names stay one unit: "Remo E2", "RTX 4070 Ti SUPER"
+            j = i
+            tokens = 0
+            while tokens < 5:
+                m = re.match(r"[A-Za-z][A-Za-z0-9._-]*|\d[\d,.]*", text[j:])
+                if not m:
+                    break
+                j += len(m.group(0))
+                tokens += 1
+                m2 = re.match(r" +(?:[A-Za-z][A-Za-z0-9._-]*|\d[\d,.]*)", text[j:])
+                if not m2:
+                    break
+                j += len(m2.group(0))
             m = UNIT_SUFFIX.match(text[j:])
             if m:
                 j += len(m.group(0))
@@ -140,7 +150,11 @@ def tokenize_units(text: str) -> list[str]:
                     if text.startswith(p, j):
                         found = j + len(p)
                         break
-                if found:
+                if found:  # swallow a following secondary particle: のが/には/とは…
+                    for p2 in ("が", "は", "も", "こそ", "だけ"):
+                        if text.startswith(p2, found):
+                            found += len(p2)
+                            break
                     break
             j += 1
         if found is None:
@@ -150,12 +164,18 @@ def tokenize_units(text: str) -> list[str]:
 
 
 def wrap_units(units: list[str], max_w: float) -> list[str]:
-    """Greedy fill lines/chunks by display width without breaking units
-    (units wider than max_w are hard-split as a fallback)."""
+    """Greedy fill lines/chunks by display width without breaking units.
+    Units up to 1.8x max_w (product names) go on their own line unsplit;
+    longer units are hard-split with kinsoku adjustments."""
     out: list[str] = []
     cur = ""
     for u in units:
-        if _w(u) > max_w:  # hard-split long unit
+        if _w(u) > max_w and _w(u) <= max_w * 1.8:
+            if cur:
+                out.append(cur); cur = ""
+            out.append(u)
+            continue
+        if _w(u) > max_w:  # hard-split long unit with kinsoku guards
             if cur:
                 out.append(cur); cur = ""
             while _w(u) > max_w:
@@ -163,6 +183,11 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
                 while k < len(u) and acc + (1.0 if ord(u[k]) > 255 else 0.58) <= max_w:
                     acc += 1.0 if ord(u[k]) > 255 else 0.58; k += 1
                 k = max(k, 1)
+                # never end a line with an opening bracket; never start with closing punct
+                if k > 1 and u[k - 1] in "「『（【":
+                    k -= 1
+                while k < len(u) and u[k] in "、。！？・ーっゃゅょゎ々）」』】":
+                    k += 1
                 out.append(u[:k]); u = u[k:]
             cur = u
             continue
@@ -198,8 +223,8 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Noto Sans CJK JP") -> str:
-    fontsize = max(32, width // 10)           # ~10% of width: big phone-readable captions
-    emph_fs = int(fontsize * 1.3)
+    fontsize = max(34, width // 8)            # ~12.5% of width: very big phone captions
+    emph_fs = int(fontsize * 1.25)
     margin_lr = width // 16                   # Shorts right-rail avoidance
     margin_v = height // 5
     per_line = max(5, int((width - 2 * margin_lr) / fontsize))

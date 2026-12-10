@@ -60,11 +60,11 @@ class TestRichShorts(unittest.TestCase):
             cap.make_ass(p, scenes, [(0.0, 10.0), (10.0, 20.0)], 540, 960)
             lines = Path(p).read_text(encoding="utf-8").splitlines()
             dialogues = [l for l in lines if l.startswith("Dialogue:")]
-            # fontsize width//10; per_line=8, chunk<=16 chars: 90 chars -> 6 chunks + 1 short = 7 events
-            self.assertEqual(len(dialogues), 7)
+            # fontsize width//8; per_line=7, chunk<=14: 90 chars -> 7 chunks + 1 short = 8 events
+            self.assertEqual(len(dialogues), 8)
             self.assertTrue(all(l.count("Dialogue:") == 1 for l in dialogues))
             style = [l for l in lines if l.startswith("Style: Caption,")][0]
-            self.assertEqual(int(style.split(",")[2]), 540 // 10)  # big readable captions
+            self.assertEqual(int(style.split(",")[2]), 540 // 8)  # very big captions
             # emphasis + motion tags
             p2 = str(Path(td) / "c2.ass")
             cap.make_ass(p2, [{"narration": "これは「重要」です。80トークン超え。"}], [(0.0, 4.0)], 540, 960)
@@ -73,7 +73,7 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\fad(", ev)
             self.assertIn("\\fscx125", ev)
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs70&", ev)       # emph size = int(54*1.3)=70
+            self.assertIn("\\fs83&", ev)       # emph size = int(67*1.25)=83
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)
@@ -82,6 +82,11 @@ class TestRichShorts(unittest.TestCase):
             self.assertTrue(any("「蓄電池」" in l for l in wrapped))
             self.assertTrue(any("DR」" in l for l in wrapped))
             self.assertFalse(any(l.endswith("「蓄") or l.endswith("「D") for l in wrapped))
+            # product names are never split across lines
+            punits = cap.tokenize_units("Remo E2とRTX 4070 Ti SUPERを使う")
+            plines = cap.wrap_units(punits, 7)
+            self.assertTrue(any("Remo E2" in l for l in plines))
+            self.assertTrue(any("RTX 4070 Ti SUPER" in l for l in plines))
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:
