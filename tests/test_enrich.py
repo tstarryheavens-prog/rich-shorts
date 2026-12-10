@@ -72,9 +72,9 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\move(", ev)
             self.assertIn("\\fad(", ev)
             self.assertIn("\\fscx115", ev)
-            self.assertIn("\\fscx100\\fscy100)\\fs62}", ev)  # per-event size applied at line start
+            self.assertIn("\\fscx100\\fscy100)\\fs63}", ev)  # per-event size applied at line start
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs77&", ev)       # emph size = int(62*1.25)=77 (0.92 safety factor)
+            self.assertIn("\\fs78&", ev)       # emph size = int(63*1.25)=78
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)

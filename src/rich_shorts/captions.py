@@ -186,6 +186,9 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
             cur += "".join(units[idx:])  # 数文字残りなら前行に寄せる
             break
         if _w(u) > max_w and _w(u) <= max_w * 1.8:
+            if cur and _w(cur) <= 4.5:
+                cur += u  # 数文字の残りを商品名の行へ寄せる
+                continue
             if cur:
                 out.append(cur); cur = ""
             out.append(u)
@@ -272,18 +275,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(scene.get("narration") or scene.get("spoken_narration") or "")
         if not text:
             continue
-        # 一文 = 1 event block (never split a sentence across caption events);
-        # long sentences shrink slightly so the block fits in <=3 lines.
+        # 一文 = 1 event block (never split a sentence across caption events).
+        # Long sentences use more lines (up to 5) and the vertical space
+        # instead of shrinking to <=3 lines; size only drops when the
+        # block would exceed max lines / max block height.
         clean = re.sub(r"\s+", " ", text).strip()
         sentences = [s for s in re.split(r"(?<=[。！？])", clean) if s]
         weights = [max(1.0, _w(s)) for s in sentences]
         total_w = sum(weights)
         eff_a = max(0.0, a - 0.15)  # lead-in: appear with speech onset
         cur_t = eff_a
+        usable_w = (width - 2 * margin_lr) * 0.94
+        max_block_h = height * 0.55
         for i, sent in enumerate(sentences):
             sent_w = weights[i]
-            per_line_ev = max(per_line, -(-int(sent_w * 10) // 30))  # ceil(sent_w/3)
-            fs_ev = min(fontsize, max(width // 20, int((width - 2 * margin_lr) * 0.92 / per_line_ev)))
+            per_line_needed = -(-int(sent_w * 10) // 50)  # ceil(sent_w/5)
+            per_line_ev = max(per_line, per_line_needed)
+            fs_ev = min(fontsize, max(width // 20, int(usable_w / per_line_ev)))
+            while fs_ev > width // 20:
+                est_lines = -(-int(sent_w * 10) // max(1, int(usable_w / fs_ev) * 10))
+                if est_lines * fs_ev * 1.3 <= max_block_h:
+                    break
+                fs_ev -= 4
             emph_ev = int(fs_ev * 1.25)
             clines = wrap_units(tokenize_units(sent), per_line_ev)
             nxt = b if i == len(sentences) - 1 else cur_t + (b - eff_a) * sent_w / total_w
