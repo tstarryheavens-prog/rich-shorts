@@ -1,0 +1,214 @@
+"""Rich Shorts enrichment: timed captions, progress bar, hook & CTA overlays,
+sidechain-ducked BGM, scene-pop SFX, loudnorm. Stdlib + ffmpeg only.
+
+Two modes:
+- compose: background (video/image) + voice wav + BGM loop + script.json -> rich mp4
+- enhance: existing rendered mp4 + script.json -> rich mp4 (video overlays + loudnorm)
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import struct
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+from . import captions as cap
+
+FONT_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansJP-Bold.otf",
+]
+QUOTE = "#'"  # sentinel to keep filtergraph quoting simple
+
+
+def find_font(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    env = os.environ.get("RICH_SHORTS_FONT")
+    if env:
+        return env
+    for c in FONT_CANDIDATES:
+        if Path(c).exists():
+            return c
+    raise FileNotFoundError("Noto Sans CJK Bold not found; pass --font")
+
+
+def load_scenes(script_path: str) -> tuple[str, list[dict]]:
+    d = json.loads(Path(script_path).read_text(encoding="utf-8"))
+    scenes = d.get("scenes") or []
+    title = d.get("title") or ""
+    return title, scenes
+
+
+def _esc_filter_path(p: str) -> str:
+    return p.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def _video_chain(width: int, height: int, dur: float, ass_name: str,
+                 hook_title: str, cta_label: str, cta_url: str,
+                 hook_end: float = 2.0, cta_sec: float = 2.5) -> str:
+    """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files."""
+    fs_hook = max(30, width // 14)
+    fs_cta = max(28, width // 16)
+    fs_url = max(20, width // 24)
+    # auto-fit: shrink so the whole string fits within 92% of frame width
+    def _fit(fs: int, text: str) -> int:
+        units = sum(1.0 if ord(c) > 255 else 0.58 for c in text) or 1.0
+        return max(16, min(fs, int(width * 0.92 / units)))
+    fs_hook = _fit(fs_hook, hook_title)
+    fs_cta = _fit(fs_cta, cta_label)
+    fs_url = _fit(fs_url, cta_url)
+    cta_start = max(0.0, dur - cta_sec)
+    chain = [f"subtitles={ass_name}"]
+    # progress bar: drawbox w/h expressions are evaluated once, so use
+    # cumulative segments gated by enable='gte(t,start)' instead.
+    segs = 20
+    bar_h = max(6, height // 240)
+    for i in range(segs):
+        seg_w = width / segs
+        x0 = i * seg_w
+        chain.append(
+            f"drawbox=x={x0:.1f}:y=0:w={seg_w - 2:.1f}:h={bar_h}:color=0xFFD166:t=fill"
+            f":enable='gte(t,{i * dur / segs:.3f})'"
+        )
+    if hook_title:
+        chain.append(
+            f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=hook.txt"
+            f":fontsize={fs_hook}:fontcolor=white:borderw=4:bordercolor=black@0.65"
+            f":x=(w-text_w)/2:y=h*0.14"
+            f":alpha='if(lt(t,{hook_end - 0.5}),1,if(lt(t,{hook_end}),({hook_end}-t)/0.5,0))'"
+        )
+    if cta_label or cta_url:
+        chain.append(
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=black@0.55:t=fill:enable='between(t,{cta_start:.3f},{dur:.3f})'"
+        )
+        if cta_label:
+            chain.append(
+                f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=cta_label.txt"
+                f":fontsize={fs_cta}:fontcolor=white:borderw=3:bordercolor=black@0.6"
+                f":x=(w-text_w)/2:y=h*0.42:enable='between(t,{cta_start:.3f},{dur:.3f})'"
+            )
+        if cta_url:
+            chain.append(
+                f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=cta_url.txt"
+                f":fontsize={fs_url}:fontcolor=0xFFD166:borderw=2:bordercolor=black@0.6"
+                f":x=(w-text_w)/2:y=h*0.52:enable='between(t,{cta_start:.3f},{dur:.3f})'"
+            )
+    return ",".join(chain) + "[vout]"
+
+
+FONT: list[str] = [""]
+
+
+def _run(cmd: list[str], cwd: str) -> None:
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed:\n{' '.join(cmd)}\n{r.stderr[-3000:]}")
+
+
+def _write_pops(path: str, duration: float, boundaries: list[float], sr: int = 44100) -> None:
+    frames = bytearray()
+    blip_len = int(0.09 * sr)
+    blip = []
+    for i in range(blip_len):
+        t = i / sr
+        env = math.exp(-t * 28)
+        val = int(0.22 * env * math.sin(2 * math.pi * (880 - 2200 * t) * t) * 32767)
+        blip.append(struct.pack("<h", val))
+    total = int(duration * sr)
+    buf = bytearray(b"\x00\x00" * total)
+    for b in boundaries:
+        start = int(b * sr) * 2
+        for i, fr in enumerate(blip):
+            pos = start + i * 2
+            if pos + 2 <= len(buf):
+                cur = struct.unpack("<h", buf[pos:pos + 2])[0]
+                add = struct.unpack("<h", fr)[0]
+                v = max(-32767, min(32767, cur + add))
+                buf[pos:pos + 2] = struct.pack("<h", v)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+        w.writeframes(bytes(buf))
+
+
+def _prepare_tmp(workdir: str, font: str, hook: str, cta_label: str, cta_url: str) -> None:
+    FONT[0] = font
+    for name, text in [("hook.txt", hook), ("cta_label.txt", cta_label), ("cta_url.txt", cta_url)]:
+        Path(workdir, name).write_text(text or " ", encoding="utf-8")
+
+
+def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
+            source_url: str = "", source_label: str = "", loudnorm: bool = True) -> dict:
+    font = find_font(font)
+    title, scenes = load_scenes(script_json)
+    dur = cap.probe_duration(input_mp4)
+    width, height = cap.probe_size(input_mp4)
+    spans = cap.segment_times(scenes, dur)
+    with tempfile.TemporaryDirectory() as td:
+        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height)
+        _prepare_tmp(td, font, title, source_label or title, source_url)
+        vchain = _video_chain(width, height, dur, "captions.ass", title,
+                              source_label or title, source_url)
+        graph = f"[0:v]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if loudnorm else f"[0:v]{vchain};\n[0:a]anull[aout]"
+        Path(td, "graph.txt").write_text(graph, encoding="utf-8")
+        _run(["ffmpeg", "-y", "-i", os.path.abspath(input_mp4),
+              "-filter_complex_script", "graph.txt",
+              "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium",
+              "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+              os.path.abspath(out_mp4)], cwd=td)
+    return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes), "out": out_mp4}
+
+
+def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
+            font: str | None = None, source_url: str = "", source_label: str = "",
+            width: int = 1080, height: int = 1920, fps: int = 30) -> dict:
+    font = find_font(font)
+    title, scenes = load_scenes(script_json)
+    dur = cap.probe_duration(voice_wav) + 0.4
+    spans = cap.segment_times(scenes, dur, voice_wav=voice_wav)
+    boundaries = [a for a, _ in spans[1:]]
+    is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+    with tempfile.TemporaryDirectory() as td:
+        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height)
+        _write_pops(os.path.join(td, "pops.wav"), dur, boundaries)
+        _prepare_tmp(td, font, title, source_label or title, source_url)
+        zoom_expr = f"1+0.07*on/({fps}*{dur:.2f})"
+        bgchain = (
+            f"[0:v]scale={width*2}:{height*2}:force_original_aspect_ratio=increase,"
+            f"crop={width*2}:{height*2},fps={fps},"
+            f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}[bg]"
+            if is_image else
+            f"[0:v]scale={width*2}:{height*2}:force_original_aspect_ratio=increase,"
+            f"crop={width*2}:{height*2},fps={fps},"
+            f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}[bg]"
+        )
+        vchain = _video_chain(width, height, dur, "captions.ass", title,
+                              source_label or title, source_url)
+        graph = ";\n".join([
+            bgchain,
+            f"[bg]{vchain}",
+            "[1:a]asplit=2[voice][vkey]",
+            f"[2:a]atrim=0:{dur:.3f},asetpts=N/SR/TB[bgm]",
+            "[bgm][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=250:knee=6[duck]",
+            "[voice][duck][3:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[mix]",
+            f"[mix]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95,"
+            f"afade=t=in:st=0:d=0.3,afade=t=out:st={max(0.0, dur - 0.5):.3f}:d=0.5[aout]",
+        ])
+        Path(td, "graph.txt").write_text(graph, encoding="utf-8")
+        bg_input = ["-loop", "1", "-i", os.path.abspath(bg)] if is_image else ["-stream_loop", "-1", "-i", os.path.abspath(bg)]
+        _run(["ffmpeg", "-y", *bg_input,
+              "-i", os.path.abspath(voice_wav),
+              "-stream_loop", "-1", "-i", os.path.abspath(bgm_wav),
+              "-i", os.path.join(td, "pops.wav"),
+              "-filter_complex_script", "graph.txt",
+              "-map", "[vout]", "-map", "[aout]",
+              "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+              os.path.abspath(out_mp4)], cwd=td)
+    return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
+            "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4}

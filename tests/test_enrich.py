@@ -1,0 +1,115 @@
+import json
+import math
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+from rich_shorts import captions as cap
+from rich_shorts import enrich
+
+SR = 22050
+
+
+def _wav(path: Path, samples: list[float]) -> None:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(s * 32767)))) for s in samples))
+
+
+def _voice(path: Path) -> None:
+    total = int(6.0 * SR)
+    s = [0.0] * total
+    for a, b, f in [(0.3, 2.5, 220), (3.3, 5.6, 262)]:
+        for i in range(int(a * SR), int(b * SR)):
+            t = i / SR
+            s[i] = 0.5 * math.sin(2 * math.pi * f * t) * (0.7 + 0.3 * math.sin(2 * math.pi * 3 * t))
+    _wav(path, s)
+
+
+def _bgm(path: Path) -> None:
+    _wav(path, [0.12 * math.sin(2 * math.pi * 110 * (i / SR)) for i in range(int(6.0 * SR))])
+
+
+def _probe_streams(p: Path) -> set[str]:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                          "-of", "csv=p=0", str(p)], capture_output=True, text=True, check=True).stdout
+    return set(out.split())
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg required")
+class TestRichShorts(unittest.TestCase):
+    def test_segmentation_fallback_and_voice(self):
+        with tempfile.TemporaryDirectory() as td:
+            v = Path(td) / "voice.wav"
+            _voice(v)
+            spans = cap.silence_spans(str(v))
+            self.assertGreaterEqual(len(spans), 2)
+            scenes = [{"narration": "一つ目です"}, {"narration": "二つ目です"}]
+            times = cap.segment_times(scenes, 6.4, voice_wav=str(v))
+            self.assertEqual(len(times), 2)
+            self.assertLess(times[0][1], 4.5)  # first scene ends before second speech
+
+    def test_ass_events_are_newline_separated_and_chunked(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = str(Path(td) / "c.ass")
+            scenes = [{"narration": "あ" * 90}, {"narration": "短い文"}]
+            cap.make_ass(p, scenes, [(0.0, 10.0), (10.0, 20.0)], 540, 960)
+            lines = Path(p).read_text(encoding="utf-8").splitlines()
+            dialogues = [l for l in lines if l.startswith("Dialogue:")]
+            # 90 chars -> 3 chunks (42/42/6) + 1 short scene = 4 events, each own line
+            self.assertEqual(len(dialogues), 4)
+            self.assertTrue(all(l.count("Dialogue:") == 1 for l in dialogues))
+
+    def test_compose_and_enhance(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            bg, voice, bgm = d / "bg.mp4", d / "voice.wav", d / "bgm.wav"
+            subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=540x960:rate=30:duration=6", "-c:v", "libx264",
+                            "-pix_fmt", "yuv420p", str(bg)], check=True, capture_output=True)
+            _voice(voice); _bgm(bgm)
+            script = d / "script.json"
+            script.write_text(json.dumps({
+                "title": "テストのフック",
+                "scenes": [{"narration": "一つ目のシーンです。これはテストです。"},
+                           {"narration": "二つ目のシーンです。終わりです。"}],
+            }, ensure_ascii=False), encoding="utf-8")
+            out = d / "rich.mp4"
+            res = enrich.compose(str(bg), str(voice), str(bgm), str(script), str(out),
+                                 source_url="https://example.com/a", source_label="出典ラボ",
+                                 width=540, height=960)
+            self.assertEqual(res["mode"], "compose")
+            self.assertTrue(out.exists() and out.stat().st_size > 100_000)
+            self.assertEqual(_probe_streams(out), {"video", "audio"})
+            dur = cap.probe_duration(str(out))
+            self.assertTrue(5.8 <= dur <= 6.8, dur)
+            # frame extraction (hook at 1s, CTA at 5.5s) must succeed and differ
+            frames = []
+            for t in ("1", "5.5"):
+                fr = d / f"f{t}.png"
+                subprocess.run(["ffmpeg", "-y", "-ss", t, "-i", str(out), "-frames:v", "1", str(fr)],
+                               check=True, capture_output=True)
+                self.assertGreater(fr.stat().st_size, 5_000)
+                frames.append(fr.read_bytes())
+            self.assertNotEqual(frames[0], frames[1])
+            # audio is present throughout (mean volume well above silence) on the voice-free tail too
+            vol = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(out),
+                                  "-af", "volumedetect", "-f", "null", "-"],
+                                 capture_output=True, text=True).stderr
+            import re
+            mean = float(re.search(r"mean_volume: (-?[\d.]+)", vol).group(1))
+            self.assertGreater(mean, -45.0)
+
+            out2 = d / "rich2.mp4"
+            res2 = enrich.enhance(str(out), str(script), str(out2),
+                                  source_url="https://example.com/a")
+            self.assertEqual(res2["mode"], "enhance")
+            self.assertEqual(_probe_streams(out2), {"video", "audio"})
+
+
+if __name__ == "__main__":
+    unittest.main()

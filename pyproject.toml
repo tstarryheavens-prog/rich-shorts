@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rich-shorts"
+version = "0.1.0"
+description = "Enrichment layer for vertical shorts: timed captions, hook/CTA overlays, progress bar, ducked BGM, scene SFX. Stdlib + ffmpeg."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "rich-shorts contributors" }]
+
+[project.scripts]
+rich-shorts = "rich_shorts.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
