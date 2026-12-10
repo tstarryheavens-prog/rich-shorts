@@ -83,6 +83,24 @@ rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
   --source-url https://example.com/articles/foo
 ```
 
+## Publish artifacts（サムネイル・.srt・概要欄）
+
+レンダーのついでに、公開時に必要な3点を出力側に書き出せます（いずれも既定OFF、APIでは `srt=` / `thumbnail=` / `description=`）。
+
+```bash
+rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 \
+  --source-url https://example.com/articles/foo \
+  --srt --thumbnail --description \
+  --hashtags "蓄電池,電気代" --utm-campaign v7
+# -> short_rich.srt / short_rich_thumb.jpg / short_rich.description.txt
+```
+
+- **サムネイル**: シーン中央候補フレームを鮮明さ（隣接画素差＋分散、黒つぶれ/白飛ばし減衰）で採点し、最良フレームにタイトルを焼き付けます（半透明帯＋白抜き、幅92%に自動縮小・最大3行。CTA終盤は候補から除外）。既存動画だけに単体でも使えます: `rich-shorts thumbnail --input short.mp4 --out thumb.jpg --title "タイトル"`（`--at` で時刻固定、`--script` でシーン中央候補）。
+- **.srt側車**: 字幕タイミングのまま1文1キューで書き出します（CTAでクリップしない全尺版）。単体: `rich-shorts srt --input short.mp4 --script script.json`
+- **概要欄テンプレート**: タイトル＋本文（台本の `description` フィールドがあれば優先、無ければシーン文結合）＋「出典: UTM付きURL」＋ハッシュタグ。URLには `utm_source=youtube` / `utm_medium=shorts`（＋任意の `utm_campaign` / `utm_content`）が付き、既存クエリとフラグメントは保持されます。タグは台本の `hashtags` / `tags` か `--hashtags` / `--hashtag`（重複除去・`#Shorts` 自動付加）。単体: `rich-shorts description --script script.json --source-url https://...`
+
+戻り値の `srt` / `srt_cues` / `thumbnail` / `thumbnail_time` / `thumbnail_score` / `thumbnail_candidates` / `description` / `description_url` / `hashtags` で確認できます。
+
 ## Tests
 
 ```bash

@@ -550,6 +550,49 @@ def _karaoke_text(clines: list[str], spans: list[WordTiming], sentence: str,
     return motion + "\\N".join(rendered)
 
 
+def _srt_ts(sec: float) -> str:
+    sec = max(0.0, sec)
+    ms = int(round(sec * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def srt_text(scenes: list[dict], spans: list[tuple[float, float]]) -> str:
+    """Sidecar SRT text: one cue per sentence, times split within each
+    scene span by display width (same proportional fallback as ASS when no
+    real speech segmentation was available). Cue text is plain narration
+    (no ASS tags / line wrapping), so players and YouTube can re-wrap it."""
+    cues: list[str] = []
+    n = 0
+    for scene, (a, b) in zip(scenes, spans):
+        text = re.sub(r"\s+", " ", str(
+            scene.get("narration") or scene.get("spoken_narration") or "")).strip()
+        if not text:
+            continue
+        sentences = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
+        if not sentences:
+            sentences = [text]
+        weights = [max(1.0, _w(s)) for s in sentences]
+        total_w = sum(weights)
+        cur = max(0.0, a)
+        for i, sent in enumerate(sentences):
+            # cumulative from scene start (cur tracks sentence start)
+            nxt = b if i == len(sentences) - 1 else a + (b - a) * sum(weights[:i + 1]) / total_w
+            n += 1
+            cues.append(f"{n}\n{_srt_ts(cur)} --> {_srt_ts(max(nxt, cur + 0.1))}\n{sent}\n")
+            cur = nxt
+    return "\n".join(cues) + ("\n" if cues else "")
+
+
+def make_srt(path: str, scenes: list[dict], spans: list[tuple[float, float]]) -> str:
+    """Write srt_text() to `path` (UTF-8). Returns path."""
+    from pathlib import Path as _P
+    _P(path).write_text(srt_text(scenes, spans), encoding="utf-8")
+    return path
+
+
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic",
              karaoke: bool = False, word_timings=None) -> str:

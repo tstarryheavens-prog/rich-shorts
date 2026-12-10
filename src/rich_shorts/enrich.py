@@ -321,13 +321,79 @@ def _encode_args(fmt: str) -> list[str]:
             "-movflags", "+faststart"]
 
 
+def _sibling(out_mp4: str, suffix: str) -> str:
+    p = Path(out_mp4)
+    return str(p.with_name(p.stem + suffix))
+
+
+def _publish_artifacts(out_mp4: str, script_json: str, scenes: list[dict],
+                       spans, font: str, source_url: str, source_label: str,
+                       cta_sec: float, *, srt: bool = False,
+                       thumbnail: bool = False, thumbnail_path: str | None = None,
+                       thumbnail_title: str | None = None,
+                       description: bool = False, description_path: str | None = None,
+                       hashtags=None, utm_source: str | None = None,
+                       utm_medium: str | None = None,
+                       utm_campaign: str = "", utm_content: str = "",
+                       srt_spans=None) -> dict:
+    """Emit V7 publish artifacts next to the rendered video. Called only
+    after a successful render, so the thumbnail is taken from the finished
+    output. Sibling defaults: <out>.srt, <out>_thumb.jpg,
+    <out>.description.txt."""
+    from . import publish as pub
+    result: dict = {}
+    if srt:
+        srt_path = str(Path(out_mp4).with_suffix(".srt"))
+        eff_spans = srt_spans if srt_spans is not None else spans
+        cap.make_srt(srt_path, scenes, eff_spans)
+        cues = cap.srt_text(scenes, eff_spans).count(" --> ")
+        result.update({"srt": srt_path, "srt_cues": cues})
+    else:
+        result.update({"srt": None, "srt_cues": 0})
+    if thumbnail:
+        script_title, _ = load_scenes(script_json)
+        thumb_path = thumbnail_path or _sibling(out_mp4, "_thumb.jpg")
+        info = pub.make_thumbnail(
+            out_mp4, thumb_path,
+            title=thumbnail_title if thumbnail_title is not None else script_title,
+            font=font, spans=list(spans), avoid_tail_sec=cta_sec)
+        result.update({"thumbnail": thumb_path,
+                       "thumbnail_time": info["time"],
+                       "thumbnail_score": info["score"],
+                       "thumbnail_candidates": info["candidates"]})
+    else:
+        result.update({"thumbnail": None, "thumbnail_time": None,
+                       "thumbnail_score": None, "thumbnail_candidates": []})
+    if description:
+        desc_path = description_path or _sibling(out_mp4, ".description.txt")
+        text, dinfo = pub.description_from_script(
+            script_json, url=source_url, source_label=source_label,
+            hashtags=hashtags, utm_source=utm_source, utm_medium=utm_medium,
+            utm_campaign=utm_campaign, utm_content=utm_content)
+        Path(desc_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(desc_path).write_text(text, encoding="utf-8")
+        result.update({"description": desc_path,
+                       "description_url": dinfo["url"],
+                       "hashtags": dinfo["hashtags"]})
+    else:
+        result.update({"description": None, "description_url": "",
+                       "hashtags": []})
+    return result
+
+
 def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
             source_url: str = "", source_label: str = "", loudnorm: bool = True,
             fmt: str = "mp4", cta_sec: float | None = None,
             burn_captions: bool = True, burn_overlays: bool = True,
             karaoke: bool = False, word_timings=None,
             punch_in: bool = False, punch_zoom: float = 0.12,
-            crossfade_sec: float = 0.30) -> dict:
+            crossfade_sec: float = 0.30,
+            srt: bool = False, thumbnail: bool = False,
+            thumbnail_path: str | None = None, thumbnail_title: str | None = None,
+            description: bool = False, description_path: str | None = None,
+            hashtags=None, utm_source: str | None = None,
+            utm_medium: str | None = None,
+            utm_campaign: str = "", utm_content: str = "") -> dict:
     """Enhance an existing rendered mp4.
 
     burn_captions=False: do not burn ASS captions (input already has
@@ -348,6 +414,15 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     ramping in 0.12s and settling over 0.9s) plus a crossfade dip of
     ``crossfade_sec`` seconds (default 0.30). Default False keeps the
     previous chain exactly.
+
+    V7 publish artifacts (all default off, beside the output video):
+    ``srt=True`` writes a ``.srt`` sidecar with the caption timings;
+    ``thumbnail=True`` exports the best frame (scene midpoints scored by
+    sharpness, CTA tail avoided) with the script title burned in as
+    ``<out>_thumb.jpg`` (``thumbnail_path``/``thumbnail_title`` override);
+    ``description=True`` writes ``<out>.description.txt`` from the YouTube
+    description template (UTM-tagged ``source_url``, hashtags from the
+    argument or script ``hashtags``/``tags``). See ``rich_shorts.publish``.
     """
     font = find_font(font)
     title, scenes = load_scenes(script_json)
@@ -355,6 +430,7 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     width, height = cap.probe_size(input_mp4)
     spans = cap.segment_times(scenes, dur)
     effective_cta = cta_sec if cta_sec is not None else (8.0 if width > height else 2.5)
+    srt_spans = list(spans)  # unclipped: the .srt sidecar covers the full narration
     spans = _clip_last_span(spans, dur, effective_cta)
     caption_dialogues = 0
     karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
@@ -394,6 +470,14 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
               "-map", "[vout]", "-map", "[aout]",
               *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
+    pub = _publish_artifacts(
+        out_mp4, script_json, scenes, spans, font, source_url, source_label,
+        effective_cta, srt=srt, thumbnail=thumbnail,
+        thumbnail_path=thumbnail_path, thumbnail_title=thumbnail_title,
+        description=description, description_path=description_path,
+        hashtags=hashtags, utm_source=utm_source, utm_medium=utm_medium,
+        utm_campaign=utm_campaign, utm_content=utm_content,
+        srt_spans=srt_spans)
     return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes),
             "out": out_mp4, "burn_captions": burn_captions,
             "burn_overlays": burn_overlays,
@@ -404,7 +488,7 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             "crossfade_sec": crossfade_sec if punch_on else 0.0,
             "scene_boundaries": [round(b, 2) for b in scene_bounds],
             "transition_boundaries": trans_bounds,
-            "caption_dialogues": caption_dialogues}
+            "caption_dialogues": caption_dialogues, **pub}
 
 
 def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
@@ -413,7 +497,15 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             cta_sec: float | None = None,
             karaoke: bool = False, word_timings=None,
             punch_in: bool = False, punch_zoom: float = 0.12,
-            crossfade_sec: float = 0.30) -> dict:
+            crossfade_sec: float = 0.30,
+            srt: bool = False, thumbnail: bool = False,
+            thumbnail_path: str | None = None, thumbnail_title: str | None = None,
+            description: bool = False, description_path: str | None = None,
+            hashtags=None, utm_source: str | None = None,
+            utm_medium: str | None = None,
+            utm_campaign: str = "", utm_content: str = "") -> dict:
+    """Compose a rich short; V7 publish artifacts as in enhance()
+    (all default off, emitted beside the output after rendering)."""
     if cta_sec is None:
         cta_sec = 8.0 if width > height else 2.5  # long-form end card runs longer
     font = find_font(font)
@@ -424,6 +516,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
         return max(1, len([s for s in _re.split(r"(?<=[。！？])", t) if s]))
     counts = [_n_sentences(str(s.get("narration") or s.get("spoken_narration") or "")) for s in scenes]
     spans = cap.segment_times(scenes, dur, voice_wav=voice_wav, expected_groups=sum(counts))
+    srt_spans = list(spans)  # unclipped: the .srt sidecar covers the full narration
     spans = _clip_last_span(spans, dur, cta_sec)
     karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
     boundaries = [a for a, _ in spans[1:]]
@@ -475,6 +568,14 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
               "-map", "[vout]", "-map", "[aout]",
               "-t", f"{dur:.3f}", *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
+    pub = _publish_artifacts(
+        out_mp4, script_json, scenes, spans, font, source_url, source_label,
+        cta_sec, srt=srt, thumbnail=thumbnail,
+        thumbnail_path=thumbnail_path, thumbnail_title=thumbnail_title,
+        description=description, description_path=description_path,
+        hashtags=hashtags, utm_source=utm_source, utm_medium=utm_medium,
+        utm_campaign=utm_campaign, utm_content=utm_content,
+        srt_spans=srt_spans)
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4,
             "karaoke": bool(karaoke_on),
@@ -482,4 +583,4 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             "punch_in": bool(punch_on),
             "punch_zoom": punch_zoom if punch_on else 0.0,
             "crossfade_sec": crossfade_sec if punch_on else 0.0,
-            "transition_boundaries": trans_bounds}
+            "transition_boundaries": trans_bounds, **pub}
