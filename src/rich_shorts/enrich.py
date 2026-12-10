@@ -206,7 +206,11 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(voice_wav) + 0.4
-    spans = cap.segment_times(scenes, dur, voice_wav=voice_wav)
+    import re as _re
+    def _n_sentences(t: str) -> int:
+        return max(1, len([s for s in _re.split(r"(?<=[。！？])", t) if s]))
+    counts = [_n_sentences(str(s.get("narration") or s.get("spoken_narration") or "")) for s in scenes]
+    spans = cap.segment_times(scenes, dur, voice_wav=voice_wav, expected_groups=sum(counts))
     spans = _clip_last_span(spans, dur)
     boundaries = [a for a, _ in spans[1:]]
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))

@@ -45,25 +45,35 @@ def silence_spans(wav: str, noise_db: float = -50.0, min_silence: float = 0.35) 
     return [(a, b) for a, b in spans if b - a > 0.15]
 
 
-def segment_times(scenes: list[dict], total: float, voice_wav: str | None = None) -> list[tuple[float, float]]:
+def segment_times(scenes: list[dict], total: float, voice_wav: str | None = None,
+                  expected_groups: int | None = None) -> list[tuple[float, float]]:
     """One (start, end) per scene. Voice silence segmentation preferred; fall back
-    to narration-length-proportional splits of the full duration."""
+    to narration-length-proportional splits of the full duration.
+    expected_groups: total sentence count across scenes — spans are merged into
+    exactly that many groups first (scene boundaries are then exact), which is
+    robust when per-sentence synthesis gaps differ from intra-sentence pauses."""
     texts = [str(s.get("narration") or s.get("spoken_narration") or "") for s in scenes]
     if voice_wav:
         spans = silence_spans(voice_wav)
-        if spans and len(spans) >= len(scenes):
-            # merge adjacent spans with the smallest gaps first until exactly
-            # len(scenes) groups remain: scene gaps are the largest silences,
-            # intra-scene TTS pauses get merged away.
+        target = expected_groups or len(scenes)
+        if spans and len(spans) >= target:
             groups = [[a, b] for a, b in spans]
-            while len(groups) > len(scenes):
+            while len(groups) > target:
                 gaps = [groups[i + 1][0] - groups[i][1] for i in range(len(groups) - 1)]
                 i = gaps.index(min(gaps))
                 groups[i][1] = groups[i + 1][1]
                 del groups[i + 1]
+            starts = [g[0] for g in groups]
             out = []
-            for i, (a, _b) in enumerate(groups):
-                end = groups[i + 1][0] if i + 1 < len(groups) else total
+            idx = 0
+            for si, scene in enumerate(scenes):
+                a = starts[idx] if idx < len(starts) else (out[-1][1] if out else 0.0)
+                if si + 1 < len(scenes):
+                    n_sent = max(1, len([s for s in re.split(r"(?<=[。！？])", texts[si]) if s]))
+                    idx += n_sent
+                    end = starts[idx] if idx < len(starts) else total
+                else:
+                    end = total
                 out.append((a, max(end, a + 0.1)))
             return out
     weights = [max(1, len(t)) for t in texts] or [1] * len(scenes)
