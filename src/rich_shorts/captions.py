@@ -133,6 +133,11 @@ def tokenize_units(text: str) -> list[str]:
                 j += len(m.group(0))
             while j < n and text[j] in "、。！？":
                 j += 1  # trailing punctuation stays with the product name
+            m3 = re.match(r"[ァ-ヶー]+", text[j:])  # number+katakana word: 3ステップ is one unit
+            if m3:
+                j += len(m3.group(0))
+                while j < n and text[j] in "、。！？":
+                    j += 1
             units.append(text[i:j]); i = j; continue
         if ch.isdigit():
             j = i + 1
@@ -299,6 +304,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 fs_ev -= 4
             emph_ev = int(fs_ev * 1.25)
             clines = wrap_units(tokenize_units(sent), per_line_ev)
+            # final fit clamp: measure the widest rendered line (emphasis spans
+            # render 1.25x wider) and shrink the event size to fit the frame
+            def _eff_w(line: str) -> float:
+                w = _w(line)
+                for m in EMPH_RE.finditer(line):
+                    w += 0.25 * _w(m.group(0))
+                return w
+            max_line_em = max((_eff_w(l) for l in clines), default=1.0)
+            if max_line_em * fs_ev > usable_w:
+                fs_ev = max(width // 20, int(usable_w / max_line_em))
+                emph_ev = int(fs_ev * 1.25)
             nxt = b if i == len(sentences) - 1 else cur_t + (b - eff_a) * sent_w / total_w
             lines.append(
                 f"Dialogue: 0,{_ts(cur_t)},{_ts(nxt)},Caption,,0,0,0,,"

@@ -72,9 +72,9 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\move(", ev)
             self.assertIn("\\fad(", ev)
             self.assertIn("\\fscx115", ev)
-            self.assertIn("\\fscx100\\fscy100)\\fs63}", ev)  # per-event size applied at line start
+            self.assertIn("\\fscx100\\fscy100)\\fs40}", ev)  # per-event size applied at line start
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs78&", ev)       # emph size = int(63*1.25)=78
+            self.assertIn("\\fs50&", ev)       # emph size = int(40*1.25)=50 (fit-clamped)
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)
@@ -88,6 +88,17 @@ class TestRichShorts(unittest.TestCase):
             plines = cap.wrap_units(punits, 7)
             self.assertTrue(any("Remo E2" in l for l in plines))
             self.assertTrue(any("RTX 4070 Ti SUPER" in l for l in plines))
+            # number + katakana word is one unit: 3ステップ must not split
+            nunits = cap.tokenize_units("実践は3ステップです。")
+            self.assertTrue(any("3ステップ" in u for u in nunits))
+            # long sentence: per-event font size is clamped so widest line fits
+            p3 = str(Path(td) / "c3.ass")
+            cap.make_ass(p3, [{"narration": "Remo E2と蓄電池とアグリゲーター登録で収益と環境貢献を両立できます。"}],
+                         [(0.0, 6.0)], 1080, 1920, font_name="Zen Maru Gothic")
+            ev3 = [l for l in Path(p3).read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue:")][0]
+            import re as _re
+            fs_used = int(_re.search(r"\\fscx100\\fscy100\)\\fs(\d+)", ev3).group(1))
+            self.assertLessEqual(fs_used, 90)
             # 数文字だけ残る場合は前行に寄せる（孤児行にしない）
             scrap = cap.wrap_units(["あいうえおかき", "くけこ"], 8)
             self.assertEqual(scrap, ["あいうえおかきくけこ"])
