@@ -72,9 +72,9 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\move(", ev)
             self.assertIn("\\fad(", ev)
             self.assertIn("\\fscx115", ev)
-            self.assertIn("\\fscx100\\fscy100)\\fs40}", ev)  # per-event size applied at line start
+            self.assertIn("\\fscx100\\fscy100)\\fs58}", ev)  # per-event size applied at line start
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs50&", ev)       # emph size = int(40*1.25)=50 (fit-clamped)
+            self.assertIn("\\fs72&", ev)       # emph size = int(58*1.25)=72
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)
@@ -98,7 +98,7 @@ class TestRichShorts(unittest.TestCase):
             ev3 = [l for l in Path(p3).read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue:")][0]
             import re as _re
             fs_used = int(_re.search(r"\\fscx100\\fscy100\)\\fs(\d+)", ev3).group(1))
-            self.assertLessEqual(fs_used, 90)
+            self.assertLessEqual(fs_used, 120)  # clamped from 135 so widest line fits frame width
             # 数文字だけ残る場合は前行に寄せる（孤児行にしない）
             scrap = cap.wrap_units(["あいうえおかき", "くけこ"], 8)
             self.assertEqual(scrap, ["あいうえおかきくけこ"])

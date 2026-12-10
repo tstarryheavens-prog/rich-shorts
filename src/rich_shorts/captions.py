@@ -172,7 +172,7 @@ def tokenize_units(text: str) -> list[str]:
     return units
 
 
-def wrap_units(units: list[str], max_w: float) -> list[str]:
+def wrap_units(units: list[str], max_w: float, scrap: bool = True) -> list[str]:
     """Greedy fill lines/chunks by display width without breaking units.
     Units up to 1.8x max_w (product names) go on their own line unsplit;
     longer units are hard-split with kinsoku adjustments. A trailing scrap
@@ -186,7 +186,7 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
     out: list[str] = []
     cur = ""
     for idx, u in enumerate(units):
-        if cur and _w(cur) + _w(u) > max_w + 1.0 and suffix_w[idx] <= 4.5 \
+        if scrap and cur and _w(cur) + _w(u) > max_w + 1.0 and suffix_w[idx] <= 4.5 \
                 and _w(cur) + suffix_w[idx] <= max_w + 3.0:
             cur += "".join(units[idx:])  # 数文字残りなら前行に寄せる
             break
@@ -225,7 +225,8 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
     head_bad = "、。！？・ーっゃゅょゎ々）」』】.,"
     head_particles = ("は", "が", "を", "に", "へ", "と", "で", "の", "も", "から", "まで", "より", "だけ")
     for line in out:
-        if merged and (line[:1] in head_bad or line.startswith(head_particles)):
+        is_scrap_particle = len(line) <= 2 and line.startswith(head_particles)
+        if merged and (line[:1] in head_bad or is_scrap_particle):
             merged[-1] += line
         else:
             merged.append(line)
@@ -257,7 +258,7 @@ def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic") -> str:
     fontsize = max(34, width // 8)            # ~12.5% of width: very big phone captions
     emph_fs = int(fontsize * 1.25)
-    margin_lr = width // 16                   # Shorts right-rail avoidance
+    margin_lr = width // 24                   # minimal side margins: use the width
     margin_v = height // 5
     per_line = max(5, int((width - 2 * margin_lr) / fontsize))
     chunk_max = per_line * 2                  # 2 lines max per caption event
@@ -290,20 +291,38 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         total_w = sum(weights)
         eff_a = max(0.0, a - 0.15)  # lead-in: appear with speech onset
         cur_t = eff_a
-        usable_w = (width - 2 * margin_lr) * 0.94
-        max_block_h = height * 0.55
+        usable_w = (width - 2 * margin_lr) * 0.96
+        max_block_h = height * 0.58
         for i, sent in enumerate(sentences):
             sent_w = weights[i]
-            per_line_needed = -(-int(sent_w * 10) // 50)  # ceil(sent_w/5)
-            per_line_ev = max(per_line, per_line_needed)
-            fs_ev = min(fontsize, max(width // 20, int(usable_w / per_line_ev)))
+            sent_units = tokenize_units(sent)
+            # largest font that fits: <=5 lines, block height <=58% of frame,
+            # widest rendered line (emphasis counts 1.25x) within usable width;
+            # scrap pull-up is disabled during the search (it would create
+            # over-wide merged lines) and applied afterwards only if it fits.
+            fs_ev = fontsize
+            clines = wrap_units(sent_units, max(4, int(usable_w // fs_ev)), scrap=False)
             while fs_ev > width // 20:
-                est_lines = -(-int(sent_w * 10) // max(1, int(usable_w / fs_ev) * 10))
-                if est_lines * fs_ev * 1.3 <= max_block_h:
+                per_try = max(4, int(usable_w // fs_ev))
+                clines_try = wrap_units(sent_units, per_try, scrap=False)
+                def _eff_w_try(line: str) -> float:
+                    w = _w(line)
+                    for m in EMPH_RE.finditer(line):
+                        w += 0.25 * _w(m.group(0))
+                    return w
+                eff_max = max((_eff_w_try(l) for l in clines_try), default=1.0)
+                if len(clines_try) <= 5 and len(clines_try) * fs_ev * 1.3 <= max_block_h \
+                        and eff_max * fs_ev <= usable_w:
+                    clines = clines_try
                     break
-                fs_ev -= 4
+                clines = clines_try
+                fs_ev -= 3
             emph_ev = int(fs_ev * 1.25)
-            clines = wrap_units(tokenize_units(sent), per_line_ev)
+            # pull a few-char scrap line up only when the merged line still fits
+            if len(clines) >= 2 and _w(clines[-1]) <= 4.5:
+                merged = clines[-2] + clines[-1]
+                if _eff_w_try(merged) * fs_ev <= usable_w:
+                    clines = clines[:-2] + [merged]
             # final fit clamp: measure the widest rendered line (emphasis spans
             # render 1.25x wider) and shrink the event size to fit the frame
             def _eff_w(line: str) -> float:
