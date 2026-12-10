@@ -53,7 +53,7 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
                  hook_title: str, cta_label: str, cta_url: str,
                  hook_end: float = 2.0, cta_sec: float = 2.5) -> str:
     """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files."""
-    fs_hook = max(34, width // 11)
+    fs_hook = max(34, width // 9)
     fs_cta = max(30, width // 13)
     fs_url = max(20, width // 24)
     # auto-fit: shrink so the whole string fits within 92% of frame width
@@ -80,7 +80,7 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
         chain.append(
             f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=hook.txt"
             f":fontsize={fs_hook}:fontcolor=white:borderw=4:bordercolor=black@0.65"
-            f":x=(w-text_w)/2:y=h*0.14"
+            f":x=(w-text_w)/2:y='h*0.16-56*max(0,1-t/0.5)'"
             f":alpha='if(lt(t,{hook_end - 0.5}),1,if(lt(t,{hook_end}),({hook_end}-t)/0.5,0))'"
         )
     if cta_label or cta_url:

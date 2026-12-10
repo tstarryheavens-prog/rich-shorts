@@ -90,12 +90,47 @@ def wrap_ja(text: str, per_line: int = 14, max_lines: int = 3) -> str:
     return "\\N".join(lines)
 
 
+EMPH_RE = re.compile(r"(「[^」]{1,20}」|『[^』]{1,20}』|\d[\d,]*\s?(?:%|円|GB|MB|秒|分|倍|位|人|件|kWh|トークン|万|千))")
+
+
+def style_chunk(text: str, per_line: int, base_fs: int, emph_fs: int,
+                cx: int, y_anchor: int, dy: int = 48) -> str:
+    """ASS dialogue text: phrase refills with \\N, emphasis spans in yellow+big,
+    entrance slide-up/fade/pop via \\move \\fad and a \\t scale settle."""
+    motion = (f"{{\\move({cx},{y_anchor + dy},{cx},{y_anchor})\\fad(160,120)"
+              f"\\fscx125\\fscy125\\t(0,200,\\fscx100\\fscy100)}}")
+    out: list[str] = [motion]
+    visible = 0
+
+    def emit(seg: str) -> None:
+        nonlocal visible
+        for ch in seg:
+            if visible >= per_line:
+                out.append("\\N")
+                visible = 0
+            out.append(ch)
+            visible += 1
+
+    pos = 0
+    for m in EMPH_RE.finditer(text):
+        if m.start() > pos:
+            emit(text[pos:m.start()])
+        out.append(f"{{\\c&H0000FFFF&\\fs{emph_fs}&}}")
+        emit(m.group(0))
+        out.append(f"{{\\c&H00FFFFFF&\\fs{base_fs}&}}")
+        pos = m.end()
+    emit(text[pos:])
+    return "".join(out)
+
+
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Noto Sans CJK JP") -> str:
-    fontsize = max(30, width // 12)          # ~8.3% of width: readable on a phone
+    fontsize = max(32, width // 10)           # ~10% of width: big phone-readable captions
+    emph_fs = int(fontsize * 1.3)
     margin_lr = width // 16                   # Shorts right-rail avoidance
-    per_line = max(6, int((width - 2 * margin_lr) / fontsize))
-    chunk_max = per_line * 3
+    margin_v = height // 5
+    per_line = max(5, int((width - 2 * margin_lr) / fontsize))
+    chunk_max = per_line * 2                  # 2 lines max per caption event
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -104,8 +139,8 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},{fontsize},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{height // 5},1
-Style: CaptionHL,{font_name},{fontsize},&H0000D8FF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{height // 5},1
+Style: Caption,{font_name},{fontsize},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{margin_v},1
+Style: CaptionHL,{font_name},{emph_fs},&H0000FFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -134,7 +169,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         step = (b - a) / len(chunks)
         for i, chunk in enumerate(chunks):
             lines.append(
-                f"Dialogue: 0,{_ts(a + i * step)},{_ts(a + (i + 1) * step)},Caption,,0,0,0,,{wrap_ja(chunk, per_line=per_line)}\n"
+                f"Dialogue: 0,{_ts(a + i * step)},{_ts(a + (i + 1) * step)},Caption,,0,0,0,,"
+                f"{style_chunk(chunk, per_line, fontsize, emph_fs, width // 2, height - margin_v)}\n"
             )
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(lines))

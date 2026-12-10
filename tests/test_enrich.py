@@ -60,11 +60,20 @@ class TestRichShorts(unittest.TestCase):
             cap.make_ass(p, scenes, [(0.0, 10.0), (10.0, 20.0)], 540, 960)
             lines = Path(p).read_text(encoding="utf-8").splitlines()
             dialogues = [l for l in lines if l.startswith("Dialogue:")]
-            # 90 chars -> 3 chunks + 1 short scene = 4 events, each own line
-            self.assertEqual(len(dialogues), 4)
+            # fontsize width//10; per_line=8, chunk<=16 chars: 90 chars -> 6 chunks + 1 short = 7 events
+            self.assertEqual(len(dialogues), 7)
             self.assertTrue(all(l.count("Dialogue:") == 1 for l in dialogues))
             style = [l for l in lines if l.startswith("Style: Caption,")][0]
-            self.assertEqual(int(style.split(",")[2]), 540 // 12)  # big readable captions
+            self.assertEqual(int(style.split(",")[2]), 540 // 10)  # big readable captions
+            # emphasis + motion tags
+            p2 = str(Path(td) / "c2.ass")
+            cap.make_ass(p2, [{"narration": "これは「重要」です。80トークン超え。"}], [(0.0, 4.0)], 540, 960)
+            ev = [l for l in Path(p2).read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue:")][0]
+            self.assertIn("\\move(", ev)
+            self.assertIn("\\fad(", ev)
+            self.assertIn("\\fscx125", ev)
+            self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
+            self.assertIn("\\fs70&", ev)       # emph size = int(54*1.3)=70
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:
