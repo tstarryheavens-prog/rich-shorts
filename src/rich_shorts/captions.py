@@ -22,7 +22,7 @@ def probe_size(path: str) -> tuple[int, int]:
     return int(w), int(h)
 
 
-def silence_spans(wav: str, noise_db: float = -45.0, min_silence: float = 0.35) -> list[tuple[float, float]]:
+def silence_spans(wav: str, noise_db: float = -50.0, min_silence: float = 0.35) -> list[tuple[float, float]]:
     """Speech spans (start, end) between silences via silencedetect (stderr parse)."""
     dur = probe_duration(wav)
     r = subprocess.run(
@@ -93,34 +93,107 @@ def wrap_ja(text: str, per_line: int = 14, max_lines: int = 3) -> str:
 EMPH_RE = re.compile(r"(「[^」]{1,20}」|『[^』]{1,20}』|\d[\d,]*\s?(?:%|円|GB|MB|秒|分|倍|位|人|件|kWh|トークン|万|千))")
 
 
-def style_chunk(text: str, per_line: int, base_fs: int, emph_fs: int,
+PARTICLES = ["から", "まで", "より", "だけ", "しか", "ほど", "では", "には", "へは", "とは",
+             "ては", "では", "も", "は", "が", "を", "に", "へ", "と", "で", "の", "て"]
+UNIT_SUFFIX = re.compile(r"\s?(トークン|kWh|GB|MB|秒|分|円|%|倍|位|人|件|万|千)")
+
+
+def _w(s: str) -> float:
+    return sum(1.0 if ord(c) > 255 else 0.58 for c in s)
+
+
+def tokenize_units(text: str) -> list[str]:
+    """Split into phrase units (bunsetsu-like): quoted spans and numeric+unit
+    and ASCII words stay whole; Japanese runs break after particles/punctuation."""
+    units: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "「『":
+            close = "」" if ch == "「" else "』"
+            j = text.find(close, i)
+            j = n - 1 if j < 0 else j
+            units.append(text[i:j + 1]); i = j + 1; continue
+        if ch.isascii() and ch.isalnum():
+            j = i + 1
+            while j < n and text[j].isascii() and (text[j].isalnum() or text[j] in ".,%/-"):
+                j += 1
+            m = UNIT_SUFFIX.match(text[j:])
+            if m:
+                j += len(m.group(0))
+            units.append(text[i:j]); i = j; continue
+        if ch.isdigit():
+            j = i + 1
+            while j < n and (text[j].isdigit() or text[j] in ",."):
+                j += 1
+            m = UNIT_SUFFIX.match(text[j:])
+            if m:
+                j += len(m.group(0))
+            units.append(text[i:j]); i = j; continue
+        j, found = i + 1, None
+        while j < n:
+            if text[j] in "、。！？":
+                found = j + 1
+                break
+            if j - i >= 2:
+                for p in PARTICLES:
+                    if text.startswith(p, j):
+                        found = j + len(p)
+                        break
+                if found:
+                    break
+            j += 1
+        if found is None:
+            found = n
+        units.append(text[i:found]); i = found
+    return units
+
+
+def wrap_units(units: list[str], max_w: float) -> list[str]:
+    """Greedy fill lines/chunks by display width without breaking units
+    (units wider than max_w are hard-split as a fallback)."""
+    out: list[str] = []
+    cur = ""
+    for u in units:
+        if _w(u) > max_w:  # hard-split long unit
+            if cur:
+                out.append(cur); cur = ""
+            while _w(u) > max_w:
+                k = 0; acc = 0.0
+                while k < len(u) and acc + (1.0 if ord(u[k]) > 255 else 0.58) <= max_w:
+                    acc += 1.0 if ord(u[k]) > 255 else 0.58; k += 1
+                k = max(k, 1)
+                out.append(u[:k]); u = u[k:]
+            cur = u
+            continue
+        if cur and _w(cur) + _w(u) > max_w:
+            out.append(cur); cur = u
+        else:
+            cur += u
+    if cur:
+        out.append(cur)
+    return out
+
+
+def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
                 cx: int, y_anchor: int, dy: int = 48) -> str:
-    """ASS dialogue text: phrase refills with \\N, emphasis spans in yellow+big,
+    """ASS dialogue text from pre-wrapped lines: emphasis spans yellow+big,
     entrance slide-up/fade/pop via \\move \\fad and a \\t scale settle."""
-    motion = (f"{{\\move({cx},{y_anchor + dy},{cx},{y_anchor})\\fad(160,120)"
-              f"\\fscx125\\fscy125\\t(0,200,\\fscx100\\fscy100)}}")
-    out: list[str] = [motion]
-    visible = 0
-
-    def emit(seg: str) -> None:
-        nonlocal visible
-        for ch in seg:
-            if visible >= per_line:
-                out.append("\\N")
-                visible = 0
-            out.append(ch)
-            visible += 1
-
-    pos = 0
-    for m in EMPH_RE.finditer(text):
-        if m.start() > pos:
-            emit(text[pos:m.start()])
-        out.append(f"{{\\c&H0000FFFF&\\fs{emph_fs}&}}")
-        emit(m.group(0))
-        out.append(f"{{\\c&H00FFFFFF&\\fs{base_fs}&}}")
-        pos = m.end()
-    emit(text[pos:])
-    return "".join(out)
+    motion = (f"{{\\move({cx},{y_anchor + dy},{cx},{y_anchor})\\fad(90,110)"
+              f"\\fscx125\\fscy125\\t(0,180,\\fscx100\\fscy100)}}")
+    rendered: list[str] = []
+    for line in lines:
+        parts: list[str] = []
+        pos = 0
+        for m in EMPH_RE.finditer(line):
+            if m.start() > pos:
+                parts.append(line[pos:m.start()])
+            parts.append(f"{{\\c&H0000FFFF&\\fs{emph_fs}&}}{m.group(0)}"
+                         f"{{\\c&H00FFFFFF&\\fs{base_fs}&}}")
+            pos = m.end()
+        parts.append(line[pos:])
+        rendered.append("".join(parts))
+    return motion + "\\N".join(rendered)
 
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
@@ -150,28 +223,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(scene.get("narration") or scene.get("spoken_narration") or "")
         if not text:
             continue
-        # split long narration into <=chunk_max-char chunks at phrase boundaries
+        # phrase-unit chunking: breaks land between bunsetsu, never inside a word
         clean = re.sub(r"\s+", " ", text).strip()
-        chunks: list[str] = []
-        cur = ""
-        for part in re.split(r"(?<=[、。！？])", clean):
-            if cur and len(cur) + len(part) > chunk_max:
-                chunks.append(cur)
-                cur = part
-            else:
-                cur += part
-            while len(cur) > chunk_max:  # single long phrase: hard-split
-                chunks.append(cur[:chunk_max])
-                cur = cur[chunk_max:]
-        if cur:
-            chunks.append(cur)
-        chunks = chunks or [clean]
-        step = (b - a) / len(chunks)
-        for i, chunk in enumerate(chunks):
+        units = tokenize_units(clean)
+        chunk_strs = wrap_units(units, chunk_max) or [clean]
+        chunk_lines = [wrap_units(tokenize_units(c), per_line) for c in chunk_strs]
+        # weighted timing (by chunk display width) with a small lead-in so
+        # captions appear together with speech onset, not after it
+        eff_a = max(0.0, a - 0.15)
+        weights = [max(1.0, _w(c)) for c in chunk_strs]
+        total_w = sum(weights)
+        cur_t = eff_a
+        for i, (chunk, clines) in enumerate(zip(chunk_strs, chunk_lines)):
+            nxt = b if i == len(chunk_strs) - 1 else cur_t + (b - eff_a) * weights[i] / total_w
             lines.append(
-                f"Dialogue: 0,{_ts(a + i * step)},{_ts(a + (i + 1) * step)},Caption,,0,0,0,,"
-                f"{style_chunk(chunk, per_line, fontsize, emph_fs, width // 2, height - margin_v)}\n"
+                f"Dialogue: 0,{_ts(cur_t)},{_ts(nxt)},Caption,,0,0,0,,"
+                f"{style_chunk(clines, fontsize, emph_fs, width // 2, height - margin_v)}\n"
             )
+            cur_t = nxt
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(lines))
     return path

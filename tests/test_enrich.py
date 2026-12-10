@@ -74,6 +74,14 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\fscx125", ev)
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
             self.assertIn("\\fs70&", ev)       # emph size = int(54*1.3)=70
+            # phrase-aware wrapping: quoted words and ASCII words never split
+            units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
+            wrapped = cap.wrap_units(units, 8)
+            joined = "|".join(wrapped)
+            self.assertIn("「蓄電池」", joined.replace("\n", ""))
+            self.assertTrue(any("「蓄電池」" in l for l in wrapped))
+            self.assertTrue(any("DR」" in l for l in wrapped))
+            self.assertFalse(any(l.endswith("「蓄") or l.endswith("「D") for l in wrapped))
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:
