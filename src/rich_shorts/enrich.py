@@ -169,6 +169,7 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
               "-filter_complex_script", "graph.txt",
               "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium",
               "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+              "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
               os.path.abspath(out_mp4)], cwd=td)
     return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes), "out": out_mp4}
 
@@ -219,6 +220,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
               "-map", "[vout]", "-map", "[aout]",
               "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+              "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
               os.path.abspath(out_mp4)], cwd=td)
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4}

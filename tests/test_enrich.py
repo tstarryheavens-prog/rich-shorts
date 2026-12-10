@@ -85,6 +85,12 @@ class TestRichShorts(unittest.TestCase):
             self.assertEqual(res["mode"], "compose")
             self.assertTrue(out.exists() and out.stat().st_size > 100_000)
             self.assertEqual(_probe_streams(out), {"video", "audio"})
+            sr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                                 "-show_entries", "stream=sample_rate,channels",
+                                 "-of", "csv=p=0", str(out)], capture_output=True, text=True, check=True).stdout
+            sr_i, ch_i = (int(x) for x in sr.strip().split(","))
+            self.assertLessEqual(sr_i, 48000)  # playable everywhere (loudnorm would give 192k)
+            self.assertEqual(ch_i, 2)
             dur = cap.probe_duration(str(out))
             self.assertTrue(5.8 <= dur <= 6.8, dur)
             # frame extraction (hook at 1s, CTA at 5.5s) must succeed and differ
