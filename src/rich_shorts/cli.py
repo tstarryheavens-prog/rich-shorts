@@ -19,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-loudnorm", action="store_true")
     p.add_argument("--format", choices=["mp4", "webm"], default="mp4",
                    help="webm(VP9/Opus)はElectron等のアプリ内プレイヤー互換用")
+    p.add_argument("--cta-seconds", type=float, default=None,
+                   help="CTAエンドカード秒数（既定: 縦2.5 / 横8）")
 
     p = sub.add_parser("compose", help="compose a rich short from bg + voice + BGM + script")
     p.add_argument("--bg", required=True); p.add_argument("--voice", required=True)
@@ -27,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source-url", default=""); p.add_argument("--source-label", default="")
     p.add_argument("--width", type=int, default=1080); p.add_argument("--height", type=int, default=1920)
     p.add_argument("--format", choices=["mp4", "webm"], default="mp4")
+    p.add_argument("--cta-seconds", type=float, default=None)
 
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
@@ -42,11 +45,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "enhance":
         res = enrich.enhance(args.input, args.script, args.out, args.font,
                              args.source_url, args.source_label, loudnorm=not args.no_loudnorm,
-                             fmt=args.format)
+                             fmt=args.format, cta_sec=args.cta_seconds)
     else:
         res = enrich.compose(args.bg, args.voice, args.bgm, args.script, args.out, args.font,
                              args.source_url, args.source_label, args.width, args.height,
-                             fmt=args.format)
+                             fmt=args.format, cta_sec=args.cta_seconds)
     print(json.dumps(res, ensure_ascii=False))
     return 0
 

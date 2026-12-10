@@ -208,6 +208,22 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("vp9", codecs)
             self.assertIn("opus", codecs)
 
+            # landscape (YouTube long-form): captions sized by height, 16:9 output
+            p4 = str(d / "c4.ass")
+            cap.make_ass(p4, [{"narration": "横型の長い文でも大きく表示されます。"}],
+                         [(0.0, 4.0)], 1920, 1080, font_name="Zen Maru Gothic")
+            style4 = [l for l in Path(p4).read_text(encoding="utf-8").splitlines()
+                      if l.startswith("Style: Caption,")][0]
+            self.assertEqual(int(style4.split(",")[2]), 120)  # min(1920//8, 1080//9)
+            out4 = d / "rich_long.mp4"
+            enrich.compose(str(bg), str(voice), str(bgm), str(script), str(out4),
+                           source_url="https://example.com/a", width=960, height=540)
+            size = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out4)],
+                capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(size, "960,540")
+
 
 if __name__ == "__main__":
     unittest.main()

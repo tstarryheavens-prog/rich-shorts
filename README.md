@@ -42,6 +42,17 @@ python3 scripts/fix_accents.py --script script.json --out voice_fixed.wav \
 
 検出は自己相関F0の中央値平滑＋局所基準（70パーセンタイル）比で、文末の自然な低下には `sentence_final` フラグが付きます。修正は読点挿入と発音辞書の置換を再合成して再計測し、スコアが明確に改善した文だけ採用します。
 
+## Long-form (16:9, YouTubeロング)
+
+縦型と同じノウハウを横型にも適用できます。`--width 1920 --height 1080` を指定するだけです
+（字幕サイズは高さ基準で自動調整され、プログレスバーは下部、CTAエンドカードは8秒になります）。
+
+```bash
+rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
+  --script script.json --out long.mp4 --width 1920 --height 1080 \
+  --source-url https://example.com/articles/foo
+```
+
 ## Tests
 
 ```bash

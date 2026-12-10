@@ -290,7 +290,9 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic") -> str:
-    fontsize = max(34, width // 8)            # ~12.5% of width: very big phone captions
+    # fontsize: big like portrait, but capped by height so landscape lines
+    # stay wide (1920x1080 -> 120px, per_line ~14) instead of 240px/7chars
+    fontsize = max(34, min(width // 8, height // 9))
     emph_fs = int(fontsize * 1.25)
     margin_lr = width // 24                   # minimal side margins: use the width
     margin_v = height // 5

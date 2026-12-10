@@ -84,11 +84,12 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
     # cumulative segments gated by enable='gte(t,start)' instead.
     segs = 20
     bar_h = max(6, height // 240)
+    bar_y = 0 if height >= width else height - bar_h  # top for portrait, bottom for long-form
     for i in range(segs):
         seg_w = width / segs
         x0 = i * seg_w
         chain.append(
-            f"drawbox=x={x0:.1f}:y=0:w={seg_w - 2:.1f}:h={bar_h}:color=0xFFD166:t=fill"
+            f"drawbox=x={x0:.1f}:y={bar_y}:w={seg_w - 2:.1f}:h={bar_h}:color=0xFFD166:t=fill"
             f":enable='gte(t,{i * dur / segs:.3f})'"
         )
     if hook_title:
@@ -177,19 +178,20 @@ def _encode_args(fmt: str) -> list[str]:
 
 def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
             source_url: str = "", source_label: str = "", loudnorm: bool = True,
-            fmt: str = "mp4") -> dict:
+            fmt: str = "mp4", cta_sec: float | None = None) -> dict:
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(input_mp4)
     width, height = cap.probe_size(input_mp4)
     spans = cap.segment_times(scenes, dur)
-    spans = _clip_last_span(spans, dur)
+    spans = _clip_last_span(spans, dur, cta_sec if cta_sec is not None else (8.0 if width > height else 2.5))
     with tempfile.TemporaryDirectory() as td:
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
                      font_name=font_family_for(font))
         _prepare_tmp(td, font, title, source_label or title, source_url)
         vchain = _video_chain(width, height, dur, "captions.ass", title,
-                              source_label or title, source_url)
+                              source_label or title, source_url,
+                              cta_sec=cta_sec if cta_sec is not None else (8.0 if width > height else 2.5))
         graph = f"[0:v]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if loudnorm else f"[0:v]{vchain};\n[0:a]anull[aout]"
         Path(td, "graph.txt").write_text(graph, encoding="utf-8")
         _run(["ffmpeg", "-y", "-i", os.path.abspath(input_mp4),
@@ -202,7 +204,10 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
 
 def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
             font: str | None = None, source_url: str = "", source_label: str = "",
-            width: int = 1080, height: int = 1920, fps: int = 30, fmt: str = "mp4") -> dict:
+            width: int = 1080, height: int = 1920, fps: int = 30, fmt: str = "mp4",
+            cta_sec: float | None = None) -> dict:
+    if cta_sec is None:
+        cta_sec = 8.0 if width > height else 2.5  # long-form end card runs longer
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(voice_wav) + 0.4
@@ -211,7 +216,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
         return max(1, len([s for s in _re.split(r"(?<=[。！？])", t) if s]))
     counts = [_n_sentences(str(s.get("narration") or s.get("spoken_narration") or "")) for s in scenes]
     spans = cap.segment_times(scenes, dur, voice_wav=voice_wav, expected_groups=sum(counts))
-    spans = _clip_last_span(spans, dur)
+    spans = _clip_last_span(spans, dur, cta_sec)
     boundaries = [a for a, _ in spans[1:]]
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
@@ -230,7 +235,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}[bg]"
         )
         vchain = _video_chain(width, height, dur, "captions.ass", title,
-                              source_label or title, source_url)
+                              source_label or title, source_url, cta_sec=cta_sec)
         graph = ";\n".join([
             bgchain,
             f"[bg]{vchain}",
