@@ -52,12 +52,18 @@ def segment_times(scenes: list[dict], total: float, voice_wav: str | None = None
     if voice_wav:
         spans = silence_spans(voice_wav)
         if spans and len(spans) >= len(scenes):
-            # merge overflow spans into the nearest scene by proportional index
-            picked = [spans[round(i * (len(spans) - 1) / max(1, len(scenes) - 1))] if len(scenes) > 1 else spans[0]
-                      for i in range(len(scenes))]
+            # merge adjacent spans with the smallest gaps first until exactly
+            # len(scenes) groups remain: scene gaps are the largest silences,
+            # intra-scene TTS pauses get merged away.
+            groups = [[a, b] for a, b in spans]
+            while len(groups) > len(scenes):
+                gaps = [groups[i + 1][0] - groups[i][1] for i in range(len(groups) - 1)]
+                i = gaps.index(min(gaps))
+                groups[i][1] = groups[i + 1][1]
+                del groups[i + 1]
             out = []
-            for i, (a, _b) in enumerate(picked):
-                end = picked[i + 1][0] if i + 1 < len(picked) else total
+            for i, (a, _b) in enumerate(groups):
+                end = groups[i + 1][0] if i + 1 < len(groups) else total
                 out.append((a, max(end, a + 0.1)))
             return out
     weights = [max(1, len(t)) for t in texts] or [1] * len(scenes)
@@ -105,9 +111,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(scene.get("narration") or scene.get("spoken_narration") or "")
         if not text:
             continue
-        # split long narration into <=42-char chunks shown sequentially over the span
+        # split long narration into <=42-char chunks at phrase boundaries
         clean = re.sub(r"\s+", " ", text).strip()
-        chunks = [clean[i:i + 42] for i in range(0, len(clean), 42)] or [clean]
+        chunks: list[str] = []
+        cur = ""
+        for part in re.split(r"(?<=[、。！？])", clean):
+            if cur and len(cur) + len(part) > 42:
+                chunks.append(cur)
+                cur = part
+            else:
+                cur += part
+            while len(cur) > 42:  # single long phrase: hard-split
+                chunks.append(cur[:42])
+                cur = cur[42:]
+        if cur:
+            chunks.append(cur)
+        chunks = chunks or [clean]
         step = (b - a) / len(chunks)
         for i, chunk in enumerate(chunks):
             lines.append(

@@ -102,6 +102,14 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
     return ",".join(chain) + "[vout]"
 
 
+def _clip_last_span(spans: list[tuple[float, float]], dur: float, cta_sec: float = 2.5):
+    """Captions end before the CTA card so they never overlap it."""
+    if not spans:
+        return spans
+    a, _b = spans[-1]
+    return spans[:-1] + [(a, max(a + 0.5, dur - cta_sec))]
+
+
 FONT: list[str] = [""]
 
 
@@ -149,6 +157,7 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     dur = cap.probe_duration(input_mp4)
     width, height = cap.probe_size(input_mp4)
     spans = cap.segment_times(scenes, dur)
+    spans = _clip_last_span(spans, dur)
     with tempfile.TemporaryDirectory() as td:
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height)
         _prepare_tmp(td, font, title, source_label or title, source_url)
@@ -171,6 +180,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(voice_wav) + 0.4
     spans = cap.segment_times(scenes, dur, voice_wav=voice_wav)
+    spans = _clip_last_span(spans, dur)
     boundaries = [a for a, _ in spans[1:]]
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
