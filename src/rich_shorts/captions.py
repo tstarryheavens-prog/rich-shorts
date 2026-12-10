@@ -173,10 +173,12 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
     suffix_w = [0.0] * (len(units) + 1)
     for i in range(len(units) - 1, -1, -1):
         suffix_w[i] = suffix_w[i + 1] + _w(units[i])
+    total_w = suffix_w[0]
     out: list[str] = []
     cur = ""
     for idx, u in enumerate(units):
-        if cur and _w(cur) + _w(u) > max_w and suffix_w[idx] <= 3.5:
+        if cur and _w(cur) + _w(u) > max_w and suffix_w[idx] <= 4.5 \
+                and _w(cur) + suffix_w[idx] <= max_w + 3.0:
             cur += "".join(units[idx:])  # 数文字残りなら前行に寄せる
             break
         if _w(u) > max_w and _w(u) <= max_w * 1.8:
@@ -206,10 +208,12 @@ def wrap_units(units: list[str], max_w: float) -> list[str]:
             cur += u
     if cur:
         out.append(cur)
-    # 句読点で行頭に来る行は前行へ寄せる（禁則）
+    # 句読点・助詞で行頭に来る行は前行へ寄せる（禁則）
     merged: list[str] = []
+    head_bad = "、。！？・ーっゃゅょゎ々）」』】.,"
+    head_particles = ("は", "が", "を", "に", "へ", "と", "で", "の", "も", "から", "まで", "より", "だけ")
     for line in out:
-        if merged and line[:1] in "、。！？・ーっゃゅょゎ々）」』】.,":
+        if merged and (line[:1] in head_bad or line.startswith(head_particles)):
             merged[-1] += line
         else:
             merged.append(line)

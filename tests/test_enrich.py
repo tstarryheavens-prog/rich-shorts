@@ -94,6 +94,9 @@ class TestRichShorts(unittest.TestCase):
             punct = cap.wrap_units(["あいうえお", "、かきくけ"], 5)
             self.assertTrue(all(not l.startswith("、") for l in punct))
             self.assertEqual(punct, ["あいうえお、かきくけ"])
+            # 助詞も行頭に来ない（前行へ寄せる）
+            part = cap.wrap_units(["登録するだけ", "で、"], 7)
+            self.assertEqual(part, ["登録するだけで、"])
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:
