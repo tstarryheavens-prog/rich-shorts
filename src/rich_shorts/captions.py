@@ -92,6 +92,10 @@ def wrap_ja(text: str, per_line: int = 14, max_lines: int = 3) -> str:
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Noto Sans CJK JP") -> str:
+    fontsize = max(30, width // 12)          # ~8.3% of width: readable on a phone
+    margin_lr = width // 16                   # Shorts right-rail avoidance
+    per_line = max(6, int((width - 2 * margin_lr) / fontsize))
+    chunk_max = per_line * 3
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -100,8 +104,8 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},{max(34, width // 20)},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{width // 12},{width // 12 + width // 9},{height // 5},1
-Style: CaptionHL,{font_name},{max(34, width // 20)},&H0000D8FF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{width // 12},{width // 12 + width // 9},{height // 5},1
+Style: Caption,{font_name},{fontsize},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{height // 5},1
+Style: CaptionHL,{font_name},{fontsize},&H0000D8FF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{height // 5},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -111,26 +115,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(scene.get("narration") or scene.get("spoken_narration") or "")
         if not text:
             continue
-        # split long narration into <=42-char chunks at phrase boundaries
+        # split long narration into <=chunk_max-char chunks at phrase boundaries
         clean = re.sub(r"\s+", " ", text).strip()
         chunks: list[str] = []
         cur = ""
         for part in re.split(r"(?<=[、。！？])", clean):
-            if cur and len(cur) + len(part) > 42:
+            if cur and len(cur) + len(part) > chunk_max:
                 chunks.append(cur)
                 cur = part
             else:
                 cur += part
-            while len(cur) > 42:  # single long phrase: hard-split
-                chunks.append(cur[:42])
-                cur = cur[42:]
+            while len(cur) > chunk_max:  # single long phrase: hard-split
+                chunks.append(cur[:chunk_max])
+                cur = cur[chunk_max:]
         if cur:
             chunks.append(cur)
         chunks = chunks or [clean]
         step = (b - a) / len(chunks)
         for i, chunk in enumerate(chunks):
             lines.append(
-                f"Dialogue: 0,{_ts(a + i * step)},{_ts(a + (i + 1) * step)},Caption,,0,0,0,,{wrap_ja(chunk)}\n"
+                f"Dialogue: 0,{_ts(a + i * step)},{_ts(a + (i + 1) * step)},Caption,,0,0,0,,{wrap_ja(chunk, per_line=per_line)}\n"
             )
     with open(path, "w", encoding="utf-8") as f:
         f.write("".join(lines))

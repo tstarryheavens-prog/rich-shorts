@@ -60,9 +60,11 @@ class TestRichShorts(unittest.TestCase):
             cap.make_ass(p, scenes, [(0.0, 10.0), (10.0, 20.0)], 540, 960)
             lines = Path(p).read_text(encoding="utf-8").splitlines()
             dialogues = [l for l in lines if l.startswith("Dialogue:")]
-            # 90 chars -> 3 chunks (42/42/6) + 1 short scene = 4 events, each own line
+            # 90 chars -> 3 chunks + 1 short scene = 4 events, each own line
             self.assertEqual(len(dialogues), 4)
             self.assertTrue(all(l.count("Dialogue:") == 1 for l in dialogues))
+            style = [l for l in lines if l.startswith("Style: Caption,")][0]
+            self.assertEqual(int(style.split(",")[2]), 540 // 12)  # big readable captions
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:

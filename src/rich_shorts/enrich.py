@@ -53,8 +53,8 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
                  hook_title: str, cta_label: str, cta_url: str,
                  hook_end: float = 2.0, cta_sec: float = 2.5) -> str:
     """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files."""
-    fs_hook = max(30, width // 14)
-    fs_cta = max(28, width // 16)
+    fs_hook = max(34, width // 11)
+    fs_cta = max(30, width // 13)
     fs_url = max(20, width // 24)
     # auto-fit: shrink so the whole string fits within 92% of frame width
     def _fit(fs: int, text: str) -> int:
