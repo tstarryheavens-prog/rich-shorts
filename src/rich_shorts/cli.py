@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import enrich
+from . import accent, enrich
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,7 +28,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--width", type=int, default=1080); p.add_argument("--height", type=int, default=1920)
     p.add_argument("--format", choices=["mp4", "webm"], default="mp4")
 
+    p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
+    p.add_argument("--voice", required=True)
+    p.add_argument("--script", required=True, help="script JSON with scenes[].narration")
+
     args = ap.parse_args(argv)
+    if args.cmd == "accent-check":
+        _title, scenes = enrich.load_scenes(args.script)
+        texts = [str(s.get("narration") or s.get("spoken_narration") or "") for s in scenes]
+        print(json.dumps(accent.check_voice(args.voice, texts), ensure_ascii=False, indent=1))
+        return 0
+
     if args.cmd == "enhance":
         res = enrich.enhance(args.input, args.script, args.out, args.font,
                              args.source_url, args.source_label, loudnorm=not args.no_loudnorm,

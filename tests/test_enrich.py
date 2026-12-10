@@ -8,6 +8,7 @@ import unittest
 import wave
 from pathlib import Path
 
+from rich_shorts import accent
 from rich_shorts import captions as cap
 from rich_shorts import enrich
 
@@ -120,6 +121,31 @@ class TestRichShorts(unittest.TestCase):
         self.assertEqual(enrich.font_family_for("/x/ZenMaruGothic-Bold.ttf"), "Zen Maru Gothic")
         self.assertEqual(enrich.font_family_for("/x/NotoSansCJK-Bold.ttc"), "Noto Sans CJK JP")
         self.assertEqual(enrich.font_family_for("/x/other.ttf"), "Sans")
+
+    def test_accent_drop_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # 3s: 300Hz flat, then a 150Hz dip at 1.2-1.6s, back to 300Hz
+            samples = []
+            for i in range(int(3.0 * SR)):
+                t = i / SR
+                f = 150 if 1.2 <= t < 1.6 else 300
+                samples.append(0.6 * math.sin(2 * math.pi * f * t))
+            wav = d / "drop.wav"
+            _wav(wav, samples)
+            rep = accent.check_voice(str(wav), ["これはテストです。次の文です。"])
+            self.assertTrue(rep["drops"], rep)
+            rush = rep["drops"][0]
+            self.assertTrue(1.0 <= rush["start"] <= 1.4, rush)
+            self.assertLess(rush["ratio"], 0.62)
+            # flat pitch -> no drops
+            flat = d / "flat.wav"
+            _wav(flat, [0.6 * math.sin(2 * math.pi * 300 * (i / SR)) for i in range(int(3.0 * SR))])
+            rep2 = accent.check_voice(str(flat), ["平らな文です。"])
+            self.assertEqual(rep2["drops"], [])
+            # fix registry application
+            self.assertEqual(accent.apply_fixes("電気代とDR", {"電気代": "でんきだい", "DR": "ディーアール"}),
+                             "でんきだいとディーアール")
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:

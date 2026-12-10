@@ -29,6 +29,19 @@ rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
 
 フォントは丸みのある崩した感じの **Zen Maru Gothic Bold**（同梱・OFL、`assets/fonts/`）を既定とし、ASSのフォント名解決には fontconfig が使われます（同梱フォントを `~/.local/share/fonts` 等へ入れて `fc-cache` してください）。`--font` / `RICH_SHORTS_FONT` で差し替え可能です。
 
+## Accent check / fix
+
+TTSの文中でピッチが不自然に落ちる箇所（例：電気代の「だ」で下がる）を検出できます。
+
+```bash
+rich-shorts accent-check --voice voice.wav --script script.json
+# 固定を試す（edge-tts が必要。文ごとに再合成してドロップ最小の読み方を選ぶ）
+python3 scripts/fix_accents.py --script script.json --out voice_fixed.wav \
+    --fixes fixes.json   # {"電気代": "でんきだい", "DR": "ディーアール"} 形式の上書き辞書
+```
+
+検出は自己相関F0の中央値平滑＋局所基準（70パーセンタイル）比で、文末の自然な低下には `sentence_final` フラグが付きます。修正は読点挿入と発音辞書の置換を再合成して再計測し、スコアが明確に改善した文だけ採用します。
+
 ## Tests
 
 ```bash
