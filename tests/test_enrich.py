@@ -71,9 +71,10 @@ class TestRichShorts(unittest.TestCase):
             ev = [l for l in Path(p2).read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue:")][0]
             self.assertIn("\\move(", ev)
             self.assertIn("\\fad(", ev)
-            self.assertIn("\\fscx125", ev)
+            self.assertIn("\\fscx115", ev)
+            self.assertIn("\\fscx100\\fscy100)\\fs62}", ev)  # per-event size applied at line start
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs83&", ev)       # emph size = int(67*1.25)=83
+            self.assertIn("\\fs77&", ev)       # emph size = int(62*1.25)=77 (0.92 safety factor)
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)
@@ -97,6 +98,11 @@ class TestRichShorts(unittest.TestCase):
             # 助詞も行頭に来ない（前行へ寄せる）
             part = cap.wrap_units(["登録するだけ", "で、"], 7)
             self.assertEqual(part, ["登録するだけで、"])
+
+    def test_font_family_mapping(self):
+        self.assertEqual(enrich.font_family_for("/x/ZenMaruGothic-Bold.ttf"), "Zen Maru Gothic")
+        self.assertEqual(enrich.font_family_for("/x/NotoSansCJK-Bold.ttc"), "Noto Sans CJK JP")
+        self.assertEqual(enrich.font_family_for("/x/other.ttf"), "Sans")
 
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:

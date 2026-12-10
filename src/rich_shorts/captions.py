@@ -229,7 +229,7 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
     """ASS dialogue text from pre-wrapped lines: emphasis spans yellow+big,
     entrance slide-up/fade/pop via \\move \\fad and a \\t scale settle."""
     motion = (f"{{\\move({cx},{y_anchor + dy},{cx},{y_anchor})\\fad(90,110)"
-              f"\\fscx125\\fscy125\\t(0,180,\\fscx100\\fscy100)}}")
+              f"\\fscx115\\fscy115\\t(0,180,\\fscx100\\fscy100)\\fs{base_fs}}}")
     rendered: list[str] = []
     for line in lines:
         parts: list[str] = []
@@ -246,7 +246,7 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
 
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
-             width: int = 1080, height: int = 1920, font_name: str = "Noto Sans CJK JP") -> str:
+             width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic") -> str:
     fontsize = max(34, width // 8)            # ~12.5% of width: very big phone captions
     emph_fs = int(fontsize * 1.25)
     margin_lr = width // 16                   # Shorts right-rail avoidance
@@ -283,7 +283,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for i, sent in enumerate(sentences):
             sent_w = weights[i]
             per_line_ev = max(per_line, -(-int(sent_w * 10) // 30))  # ceil(sent_w/3)
-            fs_ev = min(fontsize, max(width // 20, int((width - 2 * margin_lr) / per_line_ev)))
+            fs_ev = min(fontsize, max(width // 20, int((width - 2 * margin_lr) * 0.92 / per_line_ev)))
             emph_ev = int(fs_ev * 1.25)
             clines = wrap_units(tokenize_units(sent), per_line_ev)
             nxt = b if i == len(sentences) - 1 else cur_t + (b - eff_a) * sent_w / total_w

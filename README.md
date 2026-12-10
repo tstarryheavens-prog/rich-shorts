@@ -27,7 +27,7 @@ rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
 
 台本JSONは `{"title": "...", "scenes": [{"narration": "..."}, ...]}` 形式（`spoken_narration` も可）。
 
-フォントは Noto Sans CJK Bold を自動探索（`--font` / `RICH_SHORTS_FONT` で上書き可）。
+フォントは丸みのある崩した感じの **Zen Maru Gothic Bold**（同梱・OFL、`assets/fonts/`）を既定とし、ASSのフォント名解決には fontconfig が使われます（同梱フォントを `~/.local/share/fonts` 等へ入れて `fc-cache` してください）。`--font` / `RICH_SHORTS_FONT` で差し替え可能です。
 
 ## Tests
 

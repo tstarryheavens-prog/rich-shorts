@@ -32,10 +32,25 @@ def find_font(explicit: str | None = None) -> str:
     env = os.environ.get("RICH_SHORTS_FONT")
     if env:
         return env
+    bundled = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "ZenMaruGothic-Bold.ttf"
+    if bundled.exists():
+        return str(bundled)
     for c in FONT_CANDIDATES:
         if Path(c).exists():
             return c
-    raise FileNotFoundError("Noto Sans CJK Bold not found; pass --font")
+    raise FileNotFoundError("No caption font found (bundled Zen Maru Gothic missing); pass --font")
+
+
+def font_family_for(font_path: str) -> str:
+    """ASS font family name matching a font file (libass resolves via fontconfig)."""
+    name = Path(font_path).name
+    if "ZenMaru" in name:
+        return "Zen Maru Gothic"
+    if "NotoSansCJK" in name:
+        return "Noto Sans CJK JP"
+    if "NotoSansJP" in name:
+        return "Noto Sans JP"
+    return "Sans"
 
 
 def load_scenes(script_path: str) -> tuple[str, list[dict]]:
@@ -170,7 +185,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     spans = cap.segment_times(scenes, dur)
     spans = _clip_last_span(spans, dur)
     with tempfile.TemporaryDirectory() as td:
-        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height)
+        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
+                     font_name=font_family_for(font))
         _prepare_tmp(td, font, title, source_label or title, source_url)
         vchain = _video_chain(width, height, dur, "captions.ass", title,
                               source_label or title, source_url)
@@ -195,7 +211,8 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     boundaries = [a for a, _ in spans[1:]]
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
-        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height)
+        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
+                     font_name=font_family_for(font))
         _write_pops(os.path.join(td, "pops.wav"), dur, boundaries)
         _prepare_tmp(td, font, title, source_label or title, source_url)
         zoom_expr = f"1+0.07*on/({fps}*{dur:.2f})"
