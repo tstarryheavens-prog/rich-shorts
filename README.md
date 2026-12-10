@@ -20,6 +20,11 @@ YouTube Shorts（縦動画）をリッチにする後処理／合成レイヤー
 rich-shorts enhance --input short.mp4 --script script.json \
   --out short_rich.mp4 --source-url https://example.com/articles/foo
 
+# 吹き出し字幕・フック・CTAが既に焼かれている生成器出力には、二重表示を避けるため
+# 字幕とオーバーレイの焼き付けを無効化する（loudnorm・プログレスバー・48kHz/faststartは有効）
+rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 \
+  --no-burn-captions --no-burn-overlays
+
 # 背景＋音声＋BGMからフルコンポーズ
 rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
   --script script.json --out short_rich.mp4

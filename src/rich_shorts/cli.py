@@ -17,6 +17,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True); p.add_argument("--font", default=None)
     p.add_argument("--source-url", default=""); p.add_argument("--source-label", default="")
     p.add_argument("--no-loudnorm", action="store_true")
+    p.add_argument("--no-burn-captions", action="store_true",
+                   help="ASS字幕を焼かない（吹き出し等が既に焼かれている生成器出力用。二重表示回避）")
+    p.add_argument("--no-burn-overlays", action="store_true",
+                   help="フック表示とCTAエンドカードを焼かない（既焼きデザインがある生成器出力用）")
     p.add_argument("--format", choices=["mp4", "webm"], default="mp4",
                    help="webm(VP9/Opus)はElectron等のアプリ内プレイヤー互換用")
     p.add_argument("--cta-seconds", type=float, default=None,
@@ -45,7 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "enhance":
         res = enrich.enhance(args.input, args.script, args.out, args.font,
                              args.source_url, args.source_label, loudnorm=not args.no_loudnorm,
-                             fmt=args.format, cta_sec=args.cta_seconds)
+                             fmt=args.format, cta_sec=args.cta_seconds,
+                             burn_captions=not args.no_burn_captions,
+                             burn_overlays=not args.no_burn_overlays)
     else:
         res = enrich.compose(args.bg, args.voice, args.bgm, args.script, args.out, args.font,
                              args.source_url, args.source_label, args.width, args.height,

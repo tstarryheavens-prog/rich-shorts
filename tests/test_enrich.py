@@ -147,6 +147,82 @@ class TestRichShorts(unittest.TestCase):
             self.assertEqual(accent.apply_fixes("電気代とDR", {"電気代": "でんきだい", "DR": "ディーアール"}),
                              "でんきだいとディーアール")
 
+    def test_video_chain_burn_flags(self):
+        # default: ASS subtitles + hook/CTA drawtext + CTA dim + progress bar
+        enrich.FONT[0] = "/tmp/font.ttf"
+        args = dict(width=540, height=960, dur=6.0, ass_name="captions.ass",
+                    hook_title="フック", cta_label="出典", cta_url="https://example.com")
+        chain = enrich._video_chain(**args)
+        self.assertIn("subtitles=captions.ass", chain)
+        self.assertIn("drawtext=", chain)
+        self.assertIn("black@0.55", chain)  # CTA dim panel
+        self.assertEqual(chain.count("color=0xFFD166:t=fill"), 20)  # progress segments
+        # --no-burn-captions: no subtitles filter, overlays/progress remain
+        chain = enrich._video_chain(**args, burn_captions=False)
+        self.assertNotIn("subtitles=", chain)
+        self.assertIn("drawtext=", chain)
+        self.assertEqual(chain.count("color=0xFFD166:t=fill"), 20)
+        # --no-burn-overlays: ASS remains, no hook/CTA text or dim panel
+        chain = enrich._video_chain(**args, burn_overlays=False)
+        self.assertIn("subtitles=captions.ass", chain)
+        self.assertNotIn("drawtext=", chain)
+        self.assertNotIn("black@0.55", chain)
+        self.assertEqual(chain.count("color=0xFFD166:t=fill"), 20)
+        # both off (already-baked generator output): progress bar only
+        chain = enrich._video_chain(**args, burn_captions=False, burn_overlays=False)
+        self.assertNotIn("subtitles=", chain)
+        self.assertNotIn("drawtext=", chain)
+        self.assertNotIn("black@0.55", chain)
+        self.assertEqual(chain.count("drawbox="), 20)
+        self.assertTrue(chain.endswith("[vout]"))
+
+    def test_enhance_no_burn_captions_and_overlays(self):
+        import contextlib
+        import io as _io
+        from rich_shorts import cli
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            inp = d / "in.mp4"
+            subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=540x960:rate=30:duration=6",
+                            "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-shortest", str(inp)],
+                           check=True, capture_output=True)
+            script = d / "script.json"
+            script.write_text(json.dumps({
+                "title": "既焼きテストのタイトル",
+                "scenes": [{"narration": "一つ目の文です。"}, {"narration": "二つ目の文です。"}],
+            }, ensure_ascii=False), encoding="utf-8")
+            # API: both flags off -> no ASS generated (Dialogue 0), still valid mp4
+            out = d / "noburn.mp4"
+            res = enrich.enhance(str(inp), str(script), str(out),
+                                 burn_captions=False, burn_overlays=False)
+            self.assertFalse(res["burn_captions"])
+            self.assertFalse(res["burn_overlays"])
+            self.assertEqual(res["caption_dialogues"], 0)
+            self.assertEqual(_probe_streams(out), {"video", "audio"})
+            self.assertGreater(out.stat().st_size, 50_000)
+            # default API: captions are burned (Dialogue > 0) -- old behavior preserved
+            out_def = d / "default.mp4"
+            res_def = enrich.enhance(str(inp), str(script), str(out_def))
+            self.assertTrue(res_def["burn_captions"])
+            self.assertTrue(res_def["burn_overlays"])
+            self.assertGreater(res_def["caption_dialogues"], 0)
+            # CLI: --no-burn-captions / --no-burn-overlays reach enhance()
+            out_cli = d / "cli.mp4"
+            buf = _io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["enhance", "--input", str(inp), "--script", str(script),
+                               "--out", str(out_cli),
+                               "--no-burn-captions", "--no-burn-overlays"])
+            self.assertEqual(rc, 0)
+            cli_res = json.loads(buf.getvalue())
+            self.assertFalse(cli_res["burn_captions"])
+            self.assertFalse(cli_res["burn_overlays"])
+            self.assertEqual(cli_res["caption_dialogues"], 0)
+            self.assertEqual(_probe_streams(out_cli), {"video", "audio"})
+
     def test_compose_and_enhance(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)

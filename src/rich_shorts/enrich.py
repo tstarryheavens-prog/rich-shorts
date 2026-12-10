@@ -66,8 +66,15 @@ def _esc_filter_path(p: str) -> str:
 
 def _video_chain(width: int, height: int, dur: float, ass_name: str,
                  hook_title: str, cta_label: str, cta_url: str,
-                 hook_end: float = 2.0, cta_sec: float = 2.5) -> str:
-    """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files."""
+                 hook_end: float = 2.0, cta_sec: float = 2.5,
+                 burn_captions: bool = True, burn_overlays: bool = True) -> str:
+    """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files.
+
+    burn_captions=False omits the ASS subtitles filter (for inputs that
+    already have captions baked in, e.g. shorts_generator cards).
+    burn_overlays=False omits the burned hook text and CTA end card.
+    The progress bar is drawn in both cases.
+    """
     fs_hook = max(34, width // 9)
     fs_cta = max(30, width // 13)
     fs_url = max(20, width // 24)
@@ -79,7 +86,7 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
     fs_cta = _fit(fs_cta, cta_label)
     fs_url = _fit(fs_url, cta_url)
     cta_start = max(0.0, dur - cta_sec)
-    chain = [f"subtitles={ass_name}"]
+    chain = [f"subtitles={ass_name}"] if burn_captions else []
     # progress bar: drawbox w/h expressions are evaluated once, so use
     # cumulative segments gated by enable='gte(t,start)' instead.
     segs = 20
@@ -92,14 +99,14 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
             f"drawbox=x={x0:.1f}:y={bar_y}:w={seg_w - 2:.1f}:h={bar_h}:color=0xFFD166:t=fill"
             f":enable='gte(t,{i * dur / segs:.3f})'"
         )
-    if hook_title:
+    if burn_overlays and hook_title:
         chain.append(
             f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=hook.txt"
             f":fontsize={fs_hook}:fontcolor=white:borderw=4:bordercolor=black@0.65"
             f":x=(w-text_w)/2:y='h*0.16-56*max(0,1-t/0.5)'"
             f":alpha='if(lt(t,{hook_end - 0.5}),1,if(lt(t,{hook_end}),({hook_end}-t)/0.5,0))'"
         )
-    if cta_label or cta_url:
+    if burn_overlays and (cta_label or cta_url):
         chain.append(
             f"drawbox=x=0:y=0:w=iw:h=ih:color=black@0.55:t=fill:enable='between(t,{cta_start:.3f},{dur:.3f})'"
         )
@@ -178,20 +185,39 @@ def _encode_args(fmt: str) -> list[str]:
 
 def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = None,
             source_url: str = "", source_label: str = "", loudnorm: bool = True,
-            fmt: str = "mp4", cta_sec: float | None = None) -> dict:
+            fmt: str = "mp4", cta_sec: float | None = None,
+            burn_captions: bool = True, burn_overlays: bool = True) -> dict:
+    """Enhance an existing rendered mp4.
+
+    burn_captions=False: do not burn ASS captions (input already has
+    captions baked in, e.g. shorts_generator output) -- no ASS is
+    generated, so the returned ``caption_dialogues`` is 0.
+    burn_overlays=False: do not burn the hook text / CTA end card.
+    Loudnorm, the progress bar and the 48kHz/faststart encoding are
+    unaffected by either flag. Defaults (True/True) keep the old behavior.
+    """
     font = find_font(font)
     title, scenes = load_scenes(script_json)
     dur = cap.probe_duration(input_mp4)
     width, height = cap.probe_size(input_mp4)
     spans = cap.segment_times(scenes, dur)
-    spans = _clip_last_span(spans, dur, cta_sec if cta_sec is not None else (8.0 if width > height else 2.5))
+    effective_cta = cta_sec if cta_sec is not None else (8.0 if width > height else 2.5)
+    spans = _clip_last_span(spans, dur, effective_cta)
+    caption_dialogues = 0
     with tempfile.TemporaryDirectory() as td:
-        cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
-                     font_name=font_family_for(font))
+        if burn_captions:
+            ass_path = os.path.join(td, "captions.ass")
+            cap.make_ass(ass_path, scenes, spans, width, height,
+                         font_name=font_family_for(font))
+            caption_dialogues = sum(
+                1 for l in Path(ass_path).read_text(encoding="utf-8").splitlines()
+                if l.startswith("Dialogue:"))
         _prepare_tmp(td, font, title, source_label or title, source_url)
         vchain = _video_chain(width, height, dur, "captions.ass", title,
                               source_label or title, source_url,
-                              cta_sec=cta_sec if cta_sec is not None else (8.0 if width > height else 2.5))
+                              cta_sec=effective_cta,
+                              burn_captions=burn_captions,
+                              burn_overlays=burn_overlays)
         graph = f"[0:v]{vchain};\n[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if loudnorm else f"[0:v]{vchain};\n[0:a]anull[aout]"
         Path(td, "graph.txt").write_text(graph, encoding="utf-8")
         _run(["ffmpeg", "-y", "-i", os.path.abspath(input_mp4),
@@ -199,7 +225,10 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
               "-map", "[vout]", "-map", "[aout]",
               *_encode_args(fmt),
               os.path.abspath(out_mp4)], cwd=td)
-    return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes), "out": out_mp4}
+    return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes),
+            "out": out_mp4, "burn_captions": burn_captions,
+            "burn_overlays": burn_overlays,
+            "caption_dialogues": caption_dialogues}
 
 
 def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: str,
