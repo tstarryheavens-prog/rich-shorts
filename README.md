@@ -116,6 +116,26 @@ rich-shorts ab-variants --input short.mp4 --script script.json --out-dir ab/ \
 - **台帳形式**: site-revenue-tools の実験台帳と同一の6キーJSONL（`ts/kind/name/metric/value/note`）で、`kind=shorts-ab`、`name=<台本sha256先頭12桁>:<バリアントID>`、`metric=generated`、`value=1.0`、`note` にスタイル・フック・出力先・Dialogue数・尺を記録します。そのまま相手側の `ledger.load/summary` で集計でき、後から同一 `name` で `views` 等の実績行を追加すれば比較できます（台帳は追記専用）。
 - **単体レンダー**: `enhance`／`compose` の `--hook-text`／`--caption-style`（APIは `hook_text=`／`caption_style=`）でも1バリアントだけ焼けます。戻り値に `caption_style`／`hook_text` が含まれます。
 
+## プラットフォーム別セーフゾーン（V10）
+
+`--safe-zone shorts|tiktok|reels`（APIは `safe_zone=`、台本JSONの `"safe_zone"` / `"platform"` でも可）で、各プラットフォームの再生UIが被る領域を避けて字幕・フック・CTAを配置できます。**既定は無し**で、従来レイアウト（字幕アンカー下端h//5・中央、フックh*0.16、CTA中央・幅92%フィット）と寸分違わず同じ出力になります。
+
+```bash
+rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 \
+  --safe-zone tiktok --source-url https://example.com/articles/foo
+```
+
+| プリセット | 上部バー | 下部UI | 右レール | 左 |
+|---|---|---|---|---|
+| `shorts`（YouTube Shorts） | 10% | 28% | 15% | 4.5% |
+| `tiktok` | 15% | 32% | 18% | 4.5% |
+| `reels`（Instagram Reels） | 17% | 27% | 14% | 4.5% |
+
+- **字幕**: ASSのMarginL/Rが左右予約に、`\move`アンカーが下部UIの上（旧h//5とプリセット下部の大きい方）、中心が安全領域の中心に、折り返し・フィット幅が安全幅になります（karaoke時も同じ）。
+- **フック**: 上部バーの下（top+6%）に下がり、安全幅で中央寄せ・自動縮小。
+- **CTA**: ラベル・URLが安全幅で中央寄せ・自動縮小（高さ位置h*0.42/0.52は全プリセットの安全帯内なので不変）。
+- プリセットは縦型専用で、横型（16:9）では無効化され従来レイアウトになります。戻り値の `safe_zone` / `safe_margins`（ピクセル値）で解決結果を確認できます。`--safe-zone none` は台本指定より優先して無効化します。
+
 ## Tests
 
 ```bash

@@ -126,6 +126,32 @@ def resolve_scene_transitions(punch_in: bool, script_json: str) -> bool:
     return False
 
 
+def resolve_platform_safe_zone(safe_zone, script_json: str, width: int, height: int):
+    """Resolve the V10 platform safe zone for enhance/compose.
+
+    Precedence: explicit ``safe_zone`` argument (preset name / SafeZone /
+    margins dict; ``"none"`` forces off) > script top-level
+    ``safe_zone`` / ``safezone`` / ``platform`` > None. Presets are
+    portrait-only (see captions.effective_safe_zone). Returns
+    (canonical_name_or_None, SafeZone_or_None, pixel_margins_or_None).
+    """
+    value = safe_zone
+    if value is None:
+        try:
+            d = json.loads(Path(script_json).read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+        if isinstance(d, dict):
+            for key in ("safe_zone", "safezone", "platform"):
+                if d.get(key) is not None:
+                    value = d[key]
+                    break
+    zone = cap.effective_safe_zone(value, width, height)
+    if zone is None:
+        return None, None, None
+    return zone.name, zone, zone.margins(width, height)
+
+
 def valid_transition_boundaries(boundaries, dur: float, crossfade_sec: float) -> list[float]:
     """Boundaries safely inside the video: the crossfade dip (centred on the
     boundary) must fit, and near-duplicate boundaries are merged."""
@@ -226,21 +252,33 @@ def _esc_filter_path(p: str) -> str:
 def _video_chain(width: int, height: int, dur: float, ass_name: str,
                  hook_title: str, cta_label: str, cta_url: str,
                  hook_end: float = 2.0, cta_sec: float = 2.5,
-                 burn_captions: bool = True, burn_overlays: bool = True) -> str:
+                 burn_captions: bool = True, burn_overlays: bool = True,
+                 safe_zone=None) -> str:
     """Video filterchain (label [vout]) operating on [0:v]. Runs in cwd with local files.
 
     burn_captions=False omits the ASS subtitles filter (for inputs that
     already have captions baked in, e.g. shorts_generator cards).
     burn_overlays=False omits the burned hook text and CTA end card.
     The progress bar is drawn in both cases.
+
+    safe_zone (V10, default None = pre-V10 layout exactly): preset name /
+    SafeZone / margins dict for shorts/tiktok/reels. When resolved, the
+    hook drops below the platform top bar (top margin + h*0.06), and hook /
+    CTA text is auto-fitted and centred within the safe width (left..right
+    rail) instead of 92% of the full frame. CTA y positions (h*0.42/0.52)
+    already sit inside every preset's safe band, so they are unchanged.
     """
+    zone = cap.effective_safe_zone(safe_zone, width, height)
+    zm = zone.margins(width, height) if zone is not None else None
+    fit_w = float(zm["safe_width"]) if zm is not None else width * 0.92
     fs_hook = max(34, width // 9)
     fs_cta = max(30, width // 13)
     fs_url = max(20, width // 24)
-    # auto-fit: shrink so the whole string fits within 92% of frame width
+    # auto-fit: shrink so the whole string fits the available width
+    # (92% of frame by default, the safe width under a V10 preset)
     def _fit(fs: int, text: str) -> int:
         units = sum(1.0 if ord(c) > 255 else 0.58 for c in text) or 1.0
-        return max(16, min(fs, int(width * 0.92 / units)))
+        return max(16, min(fs, int(fit_w / units)))
     fs_hook = _fit(fs_hook, hook_title)
     fs_cta = _fit(fs_cta, cta_label)
     fs_url = _fit(fs_url, cta_url)
@@ -259,27 +297,33 @@ def _video_chain(width: int, height: int, dur: float, ass_name: str,
             f":enable='gte(t,{i * dur / segs:.3f})'"
         )
     if burn_overlays and hook_title:
+        if zm is not None:
+            hook_x = f"{zm['left']}+({zm['safe_width']}-text_w)/2"
+            hook_y = f"h*{zone.top + 0.06:.3f}-56*max(0,1-t/0.5)"
+        else:
+            hook_x, hook_y = "(w-text_w)/2", "h*0.16-56*max(0,1-t/0.5)"
         chain.append(
             f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=hook.txt"
             f":fontsize={fs_hook}:fontcolor=white:borderw=4:bordercolor=black@0.65"
-            f":x=(w-text_w)/2:y='h*0.16-56*max(0,1-t/0.5)'"
+            f":x={hook_x}:y='{hook_y}'"
             f":alpha='if(lt(t,{hook_end - 0.5}),1,if(lt(t,{hook_end}),({hook_end}-t)/0.5,0))'"
         )
     if burn_overlays and (cta_label or cta_url):
         chain.append(
             f"drawbox=x=0:y=0:w=iw:h=ih:color=black@0.55:t=fill:enable='between(t,{cta_start:.3f},{dur:.3f})'"
         )
+        cta_x = f"{zm['left']}+({zm['safe_width']}-text_w)/2" if zm is not None else "(w-text_w)/2"
         if cta_label:
             chain.append(
                 f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=cta_label.txt"
                 f":fontsize={fs_cta}:fontcolor=white:borderw=3:bordercolor=black@0.6"
-                f":x=(w-text_w)/2:y=h*0.42:enable='between(t,{cta_start:.3f},{dur:.3f})'"
+                f":x={cta_x}:y=h*0.42:enable='between(t,{cta_start:.3f},{dur:.3f})'"
             )
         if cta_url:
             chain.append(
                 f"drawtext=fontfile={_esc_filter_path(FONT[0])}:textfile=cta_url.txt"
                 f":fontsize={fs_url}:fontcolor=0xFFD166:borderw=2:bordercolor=black@0.6"
-                f":x=(w-text_w)/2:y=h*0.52:enable='between(t,{cta_start:.3f},{dur:.3f})'"
+                f":x={cta_x}:y=h*0.52:enable='between(t,{cta_start:.3f},{dur:.3f})'"
             )
     return ",".join(chain) + "[vout]"
 
@@ -415,7 +459,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             hashtags=None, utm_source: str | None = None,
             utm_medium: str | None = None,
             utm_campaign: str = "", utm_content: str = "",
-            hook_text: str | None = None, caption_style: str | None = None) -> dict:
+            hook_text: str | None = None, caption_style: str | None = None,
+            safe_zone=None) -> dict:
     """Enhance an existing rendered mp4.
 
     burn_captions=False: do not burn ASS captions (input already has
@@ -445,6 +490,13 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     ``description=True`` writes ``<out>.description.txt`` from the YouTube
     description template (UTM-tagged ``source_url``, hashtags from the
     argument or script ``hashtags``/``tags``). See ``rich_shorts.publish``.
+
+    safe_zone (V10, default None): platform preset ``shorts`` / ``tiktok`` /
+    ``reels`` (aliases accepted) or script ``"safe_zone"`` / ``"platform"``;
+    reserves that platform's UI margins in captions (anchor/centre/width),
+    hook (below the top bar, safe-centred) and CTA (safe-centred/fitted).
+    Default None keeps the pre-V10 layout exactly. Result keys
+    ``safe_zone`` / ``safe_margins`` report the resolved preset.
     """
     font = find_font(font)
     title, scenes = load_scenes(script_json)
@@ -465,12 +517,15 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     trans_bounds = (valid_transition_boundaries(scene_bounds, dur, crossfade_sec)
                     if punch_on else [])
     fps = _probe_fps(input_mp4) if punch_on and punch_zoom > 0 else 30.0
+    sz_name, sz_zone, sz_margins = resolve_platform_safe_zone(
+        safe_zone, script_json, width, height)
     with tempfile.TemporaryDirectory() as td:
         if burn_captions:
             ass_path = os.path.join(td, "captions.ass")
             cap.make_ass(ass_path, scenes, spans, width, height,
                          font_name=font_family_for(font),
-                         karaoke=karaoke_on, word_timings=timings)
+                         karaoke=karaoke_on, word_timings=timings,
+                         safe_zone=sz_zone)
             caption_dialogues = sum(
                 1 for l in Path(ass_path).read_text(encoding="utf-8").splitlines()
                 if l.startswith("Dialogue:"))
@@ -479,7 +534,7 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
                               source_label or title, source_url,
                               cta_sec=effective_cta,
                               burn_captions=burn_captions,
-                              burn_overlays=burn_overlays)
+                              burn_overlays=burn_overlays, safe_zone=sz_zone)
         trans = (_transition_chain(width, height, fps, trans_bounds,
                                    punch_zoom, crossfade_sec) if punch_on else "")
         if trans:
@@ -507,6 +562,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             "burn_overlays": burn_overlays,
             "caption_style": caption_style_label,
             "hook_text": hook_title,
+            "safe_zone": sz_name,
+            "safe_margins": sz_margins,
             "karaoke": bool(karaoke_on and burn_captions),
             "word_timing_count": len(timings) if timings else 0,
             "punch_in": bool(punch_on),
@@ -530,9 +587,11 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             hashtags=None, utm_source: str | None = None,
             utm_medium: str | None = None,
             utm_campaign: str = "", utm_content: str = "",
-            hook_text: str | None = None, caption_style: str | None = None) -> dict:
+            hook_text: str | None = None, caption_style: str | None = None,
+            safe_zone=None) -> dict:
     """Compose a rich short; V7 publish artifacts as in enhance()
-    (all default off, emitted beside the output after rendering)."""
+    (all default off, emitted beside the output after rendering).
+    safe_zone (V10) as in enhance(): default None keeps the old layout."""
     if cta_sec is None:
         cta_sec = 8.0 if width > height else 2.5  # long-form end card runs longer
     font = find_font(font)
@@ -554,10 +613,13 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     crossfade_sec = min(1.0, max(0.0, crossfade_sec))
     trans_bounds = (valid_transition_boundaries(boundaries, dur, crossfade_sec)
                     if punch_on else [])
+    sz_name, sz_zone, sz_margins = resolve_platform_safe_zone(
+        safe_zone, script_json, width, height)
     is_image = bg.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
     with tempfile.TemporaryDirectory() as td:
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
-                     font_name=font_family_for(font), karaoke=karaoke_on, word_timings=timings)
+                     font_name=font_family_for(font), karaoke=karaoke_on,
+                     word_timings=timings, safe_zone=sz_zone)
         _write_pops(os.path.join(td, "pops.wav"), dur, boundaries)
         _prepare_tmp(td, font, hook_title, source_label or title, source_url)
         zoom_expr = f"1+0.07*on/({fps}*{dur:.2f})"
@@ -571,7 +633,8 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}[bg]"
         )
         vchain = _video_chain(width, height, dur, "captions.ass", hook_title,
-                              source_label or title, source_url, cta_sec=cta_sec)
+                              source_label or title, source_url, cta_sec=cta_sec,
+                              safe_zone=sz_zone)
         trans = (_transition_chain(width, height, float(fps), trans_bounds,
                                    punch_zoom, crossfade_sec) if punch_on else "")
         if trans:
@@ -608,6 +671,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4,
             "caption_style": caption_style_label, "hook_text": hook_title,
+            "safe_zone": sz_name, "safe_margins": sz_margins,
             "karaoke": bool(karaoke_on),
             "word_timing_count": len(timings) if timings else 0,
             "punch_in": bool(punch_on),

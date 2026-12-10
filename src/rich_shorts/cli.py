@@ -35,6 +35,13 @@ def _add_variant_args(p) -> None:
                    help="字幕スタイル（classic=通常 / karaoke=\\\\kfハイライト）。既定は --karaoke/台本解決")
 
 
+def _add_safe_zone_arg(p) -> None:
+    p.add_argument("--safe-zone", choices=["shorts", "tiktok", "reels", "none"],
+                   default=None,
+                   help="プラットフォーム別セーフゾーン（UI回避マージンを字幕・フック・CTAに反映）。"
+                        "既定は台本 safe_zone/platform か無し（従来レイアウト）")
+
+
 def _publish_kwargs(args) -> dict:
     tags = list(args.hashtag or [])
     if args.hashtags:
@@ -78,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="クロスフェード秒数（既定0.30、0で無効）")
     _add_publish_args(p)
     _add_variant_args(p)
+    _add_safe_zone_arg(p)
 
     p = sub.add_parser("compose", help="compose a rich short from bg + voice + BGM + script")
     p.add_argument("--bg", required=True); p.add_argument("--voice", required=True)
@@ -99,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="クロスフェード秒数（既定0.30、0で無効）")
     _add_publish_args(p)
     _add_variant_args(p)
+    _add_safe_zone_arg(p)
 
     p = sub.add_parser("ab-variants",
                        help="同一台本から字幕スタイル2種×フック文言2種=4バリアントをレンダーし比較台帳へ1行ずつ記録")
@@ -114,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-loudnorm", action="store_true")
     p.add_argument("--cta-seconds", type=float, default=None)
     p.add_argument("--word-timings", default=None)
+    _add_safe_zone_arg(p)
 
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
@@ -145,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             hooks=args.hook, font=args.font, source_url=args.source_url,
             source_label=args.source_label, loudnorm=not args.no_loudnorm,
             fmt=args.format, cta_sec=args.cta_seconds,
-            word_timings=args.word_timings)
+            word_timings=args.word_timings, safe_zone=args.safe_zone)
         slim = {k: res[k] for k in ("script_id", "variant_count", "ledger", "ledger_lines")}
         slim["variants"] = [
             {"variant_id": v["variant_id"], "caption_style": v["caption_style"],
@@ -207,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                              punch_in=args.punch_in, punch_zoom=args.punch_zoom,
                              crossfade_sec=args.crossfade_seconds,
                              hook_text=args.hook_text, caption_style=args.caption_style,
+                             safe_zone=args.safe_zone,
                              **_publish_kwargs(args))
     else:
         res = enrich.compose(args.bg, args.voice, args.bgm, args.script, args.out, args.font,
@@ -216,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                              punch_in=args.punch_in, punch_zoom=args.punch_zoom,
                              crossfade_sec=args.crossfade_seconds,
                              hook_text=args.hook_text, caption_style=args.caption_style,
+                             safe_zone=args.safe_zone,
                              **_publish_kwargs(args))
     print(json.dumps(res, ensure_ascii=False))
     return 0

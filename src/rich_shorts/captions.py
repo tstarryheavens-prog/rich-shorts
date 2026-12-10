@@ -290,6 +290,91 @@ def style_chunk(lines: list[str], base_fs: int, emph_fs: int,
     return motion + "\\N".join(rendered)
 
 
+# --- platform safe zones (V10) -------------------------------------------
+# Fractions of frame width/height reserved for each platform's playback UI
+# (top bar/tabs, bottom title+controls, right action rail). Presets are
+# portrait-only: on landscape frames they are ignored (old layout kept).
+@dataclass(frozen=True)
+class SafeZone:
+    """Reserved UI margins as fractions of width/height."""
+    name: str
+    top: float
+    bottom: float
+    left: float
+    right: float
+
+    def __post_init__(self):
+        for k in ("top", "bottom", "left", "right"):
+            v = float(getattr(self, k))
+            if not 0.0 <= v < 0.5:
+                raise ValueError(f"safe zone {k} は [0, 0.5) の分数が必要です: {v}")
+        if self.left + self.right >= 0.9 or self.top + self.bottom >= 0.9:
+            raise ValueError("safe zone のマージン合計が大きすぎます")
+
+    def margins(self, width: int, height: int) -> dict:
+        """Pixel margins for a frame: left/right/top/bottom + safe area."""
+        left = int(round(self.left * width)); right = int(round(self.right * width))
+        top = int(round(self.top * height)); bottom = int(round(self.bottom * height))
+        return {"name": self.name, "left": left, "right": right, "top": top,
+                "bottom": bottom, "safe_width": width - left - right,
+                "safe_height": height - top - bottom,
+                "cx": (left + (width - right)) // 2}
+
+
+SAFE_ZONES: dict[str, SafeZone] = {
+    # YouTube Shorts: slim top bar, tall bottom info panel, right rail.
+    "shorts": SafeZone("shorts", top=0.10, bottom=0.28, left=0.045, right=0.15),
+    # TikTok: top tabs, deepest bottom block (description/music), widest rail.
+    "tiktok": SafeZone("tiktok", top=0.15, bottom=0.32, left=0.045, right=0.18),
+    # Instagram Reels: tallest top header, bottom caption/audio block.
+    "reels": SafeZone("reels", top=0.17, bottom=0.27, left=0.045, right=0.14),
+}
+
+_SAFE_ZONE_ALIASES = {
+    "shorts": "shorts", "youtube-shorts": "shorts", "youtube_shorts": "shorts",
+    "yt-shorts": "shorts", "youtube": "shorts",
+    "tiktok": "tiktok", "tt": "tiktok",
+    "reels": "reels", "ig-reels": "reels", "instagram": "reels", "ig": "reels",
+}
+
+
+def resolve_safe_zone(value) -> SafeZone | None:
+    """Normalize a preset name / SafeZone / margins-dict to a SafeZone.
+
+    ``None`` / ``""`` / ``"none"`` / ``"off"`` -> None (no safe zone, the
+    pre-V10 layout). Unknown names raise ValueError listing valid presets.
+    A dict with top/bottom/left/right fractions builds a custom zone.
+    """
+    if value is None:
+        return None
+    if isinstance(value, SafeZone):
+        return value
+    if isinstance(value, dict):
+        return SafeZone(str(value.get("name") or "custom"),
+                        top=float(value.get("top", 0.0)), bottom=float(value.get("bottom", 0.0)),
+                        left=float(value.get("left", 0.0)), right=float(value.get("right", 0.0)))
+    key = str(value).strip().lower()
+    if key in ("", "none", "off", "no", "false"):
+        return None
+    canon = _SAFE_ZONE_ALIASES.get(key)
+    if canon is None:
+        raise ValueError(f"未知のセーフゾーン {value!r}（有効: none / shorts / tiktok / reels）")
+    return SAFE_ZONES[canon]
+
+
+def effective_safe_zone(value, width: int, height: int) -> SafeZone | None:
+    """Safe zone applicable to this frame; presets are portrait-only, so
+    landscape frames (height < width) keep the pre-V10 layout (None)."""
+    zone = resolve_safe_zone(value)
+    if zone is None or height < width:
+        return None
+    return zone
+
+
+def list_safe_zones() -> list[str]:
+    return sorted(SAFE_ZONES)
+
+
 @dataclass(frozen=True)
 class WordTiming:
     """One timed word/token span (seconds) from a TTS provider."""
@@ -595,7 +680,7 @@ def make_srt(path: str, scenes: list[dict], spans: list[tuple[float, float]]) ->
 
 def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
              width: int = 1080, height: int = 1920, font_name: str = "Zen Maru Gothic",
-             karaoke: bool = False, word_timings=None) -> str:
+             karaoke: bool = False, word_timings=None, safe_zone=None) -> str:
     # karaoke=True (or word_timings given): per-phrase \kf highlight sweeps.
     # word_timings accepts raw TTS JSON shapes, a list[WordTiming], or a
     # JSON file path; None means estimate spans by width proportion.
@@ -612,9 +697,26 @@ def make_ass(path: str, scenes: list[dict], spans: list[tuple[float, float]],
     # stay wide (1920x1080 -> 120px, per_line ~14) instead of 240px/7chars
     fontsize = max(34, min(width // 8, height // 9))
     emph_fs = int(fontsize * 1.25)
-    margin_lr = width // 24                   # minimal side margins: use the width
-    margin_v = height // 5
-    per_line = max(5, int((width - 2 * margin_lr) / fontsize))
+    # V10 safe zone: None (default) keeps the pre-V10 layout exactly --
+    # side margins width//24, bottom anchor height//5, full-frame centre.
+    # A preset reserves the platform UI margins: style MarginL/R become the
+    # side reservations, the caption anchor rises above the bottom UI block
+    # (max of the old height//5 and the preset bottom), the \\move centre
+    # shifts to the safe-area centre, and wrapping/fitting uses the safe
+    # width instead of 98% of the frame.
+    zone = effective_safe_zone(safe_zone, width, height)
+    zm = zone.margins(width, height) if zone is not None else None
+    if zm is not None:
+        margin_l, margin_r = zm["left"], zm["right"]
+        margin_v = max(height // 5, zm["bottom"])
+        cx_anchor = zm["cx"]
+        usable_w = float(zm["safe_width"])
+    else:
+        margin_l = margin_r = width // 24                   # minimal side margins: use the width
+        margin_v = height // 5
+        cx_anchor = width // 2
+        usable_w = width * 0.98
+    per_line = max(5, int((width - margin_l - margin_r) / fontsize))
     chunk_max = per_line * 2                  # 2 lines max per caption event
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -624,8 +726,8 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_name},{fontsize},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{margin_v},1
-Style: CaptionHL,{font_name},{emph_fs},&H0000FFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_lr},{margin_lr},{margin_v},1
+Style: Caption,{font_name},{fontsize},&H00FFFFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_l},{margin_r},{margin_v},1
+Style: CaptionHL,{font_name},{emph_fs},&H0000FFFF,&H0000FFFF,&H96000000,&H64000000,-1,0,0,0,100,100,1,0,1,3,1,2,{margin_l},{margin_r},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -645,7 +747,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         total_w = sum(weights)
         eff_a = max(0.0, a - 0.15)  # lead-in: appear with speech onset
         cur_t = eff_a
-        usable_w = width * 0.98
         max_block_h = height * 0.68
         for i, sent in enumerate(sentences):
             sent_w = weights[i]
@@ -701,9 +802,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         ev_a = max(0.0, wspans[0].start)
                         ev_b = max(ev_a + 0.1, min(wspans[-1].end, b)) if b > ev_a else nxt
                     rendered = _karaoke_text(clines, wspans, sent, ev_a,
-                                             fs_ev, emph_ev, width // 2, height - margin_v)
+                                             fs_ev, emph_ev, cx_anchor, height - margin_v)
             if rendered is None:
-                rendered = style_chunk(clines, fs_ev, emph_ev, width // 2, height - margin_v)
+                rendered = style_chunk(clines, fs_ev, emph_ev, cx_anchor, height - margin_v)
             lines.append(
                 f"Dialogue: 0,{_ts(ev_a)},{_ts(ev_b)},Caption,,0,0,0,,"
                 f"{rendered}\n"

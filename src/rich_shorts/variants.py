@@ -207,17 +207,19 @@ def summary(path) -> list[dict]:
 
 def make_variant_ass(spec: dict, scenes: list[dict], spans, path: str,
                      width: int = 1080, height: int = 1920,
-                     font_name: str = "Zen Maru Gothic") -> str:
+                     font_name: str = "Zen Maru Gothic", safe_zone=None) -> str:
     """Write the ASS captions for one variant (karaoke style gets \\\\kf)."""
     return cap.make_ass(path, scenes, spans, width, height, font_name=font_name,
-                        karaoke=spec["caption_style"] == "karaoke")
+                        karaoke=spec["caption_style"] == "karaoke",
+                        safe_zone=safe_zone)
 
 
 def enhance_variants(input_mp4: str, script_json: str, out_dir: str, ledger_path=None,
                      hooks=None, styles=None, font: str | None = None,
                      source_url: str = "", source_label: str = "",
                      loudnorm: bool = True, fmt: str = "mp4",
-                     cta_sec: float | None = None, word_timings=None) -> dict:
+                     cta_sec: float | None = None, word_timings=None,
+                     safe_zone=None) -> dict:
     """Render the 4 A/B variants (2 styles x 2 hooks) from one script.
 
     Outputs go to ``<out_dir>/<input stem>_<variant_id>.<fmt>``. After
@@ -241,7 +243,8 @@ def enhance_variants(input_mp4: str, script_json: str, out_dir: str, ledger_path
             input_mp4, script_json, str(out_path), font,
             source_url, source_label, loudnorm=loudnorm, fmt=fmt,
             cta_sec=cta_sec, word_timings=word_timings,
-            caption_style=spec["caption_style"], hook_text=spec["hook_text"])
+            caption_style=spec["caption_style"], hook_text=spec["hook_text"],
+            safe_zone=safe_zone)
         rec = ledger_record(
             spec, out=str(out_path),
             note_extra=(f"dialogues={res.get('caption_dialogues')} "
