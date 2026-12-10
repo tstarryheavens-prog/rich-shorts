@@ -72,9 +72,9 @@ class TestRichShorts(unittest.TestCase):
             self.assertIn("\\move(", ev)
             self.assertIn("\\fad(", ev)
             self.assertIn("\\fscx115", ev)
-            self.assertIn("\\fscx100\\fscy100)\\fs58}", ev)  # per-event size applied at line start
+            self.assertIn("\\fscx100\\fscy100)\\fs64}", ev)  # per-event size applied at line start
             self.assertIn("&H0000FFFF&", ev)   # yellow emphasis
-            self.assertIn("\\fs72&", ev)       # emph size = int(58*1.25)=72
+            self.assertIn("\\fs80&", ev)       # emph size = int(64*1.25)=80
             # phrase-aware wrapping: quoted words and ASCII words never split
             units = cap.tokenize_units("キーワードは「蓄電池」と「DR」。東京都のアグリゲーターに登録するだけです。")
             wrapped = cap.wrap_units(units, 8)
@@ -88,9 +88,15 @@ class TestRichShorts(unittest.TestCase):
             plines = cap.wrap_units(punits, 7)
             self.assertTrue(any("Remo E2" in l for l in plines))
             self.assertTrue(any("RTX 4070 Ti SUPER" in l for l in plines))
-            # number + katakana word is one unit: 3ステップ must not split
-            nunits = cap.tokenize_units("実践は3ステップです。")
+            # number + katakana word is one unit: 3ステップ must not split                                         
+            nunits = cap.tokenize_units("実践は3ステップです。")                                                   
             self.assertTrue(any("3ステップ" in u for u in nunits))
+            # subject/object/auxiliary bunsetsu stay one unit: AIが / 〜できます / 〜です
+            bunits = cap.tokenize_units("AIが蓄電池の充放電を自動で最適化できます。")
+            self.assertTrue(any(u.startswith("AIが") for u in bunits))
+            self.assertTrue(any("最適化できます" in u for u in bunits))
+            self.assertTrue(any(u.endswith("できます。") for u in bunits))
+            self.assertTrue(any("逆転できる" in u for u in cap.tokenize_units("電気代を逆転できる時代が来ます。")))
             # long sentence: per-event font size is clamped so widest line fits
             p3 = str(Path(td) / "c3.ass")
             cap.make_ass(p3, [{"narration": "Remo E2と蓄電池とアグリゲーター登録で収益と環境貢献を両立できます。"}],

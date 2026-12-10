@@ -118,16 +118,16 @@ def tokenize_units(text: str) -> list[str]:
             # multi-token product names stay one unit: "Remo E2", "RTX 4070 Ti SUPER"
             j = i
             tokens = 0
-            while tokens < 5:
-                m = re.match(r"[A-Za-z][A-Za-z0-9._-]*|\d[\d,.]*", text[j:])
-                if not m:
-                    break
-                j += len(m.group(0))
-                tokens += 1
-                m2 = re.match(r" +(?:[A-Za-z][A-Za-z0-9._-]*|\d[\d,.]*)", text[j:])
-                if not m2:
-                    break
-                j += len(m2.group(0))
+            while tokens < 5:                                                              
+                m = re.match(r"[A-Za-z][A-Za-z0-9._-]*|\d[\d,.]*", text[j:])                
+                if not m:                                                                    
+                    break                                                                    
+                j += len(m.group(0))                                                       
+                tokens += 1                                                                 
+                m2 = re.match(r" +(?=[A-Za-z0-9])", text[j:])                               
+                if not m2:                                                                  
+                    break                                                                  
+                j += len(m2.group(0))                                                       
             m = UNIT_SUFFIX.match(text[j:])
             if m:
                 j += len(m.group(0))
@@ -138,6 +138,17 @@ def tokenize_units(text: str) -> list[str]:
                 j += len(m3.group(0))
                 while j < n and text[j] in "、。！？":
                     j += 1
+            # absorb a following particle so "AIが" / "Remo E2と" stay one unit
+            for p in sorted(PARTICLES, key=len, reverse=True):
+                if text.startswith(p, j):
+                    j += len(p)
+                    for p2 in ("が", "は", "も", "こそ", "だけ"):
+                        if text.startswith(p2, j):
+                            j += len(p2)
+                            break
+                    while j < n and text[j] in "、。！？":
+                        j += 1
+                    break
             units.append(text[i:j]); i = j; continue
         if ch.isdigit():
             j = i + 1
@@ -158,6 +169,19 @@ def tokenize_units(text: str) -> list[str]:
                         found = j + len(p)
                         break
                 if found:  # swallow a following secondary particle: のが/には/とは…
+                    for p2 in ("が", "は", "も", "こそ", "だけ"):
+                        if text.startswith(p2, found):
+                            found += len(p2)
+                            break
+                    # swallow a following verb ending so 両立できます / 対応します
+                    # / 逆転できる stay one unit instead of breaking at で・し
+                    for ve in ("できます", "きません", "できる", "きます", "きる", "きた",
+                               "くれます", "くれる", "くれた",
+                               "します", "する", "した", "です", "ます", "だった",
+                               "させます", "させる", "られる", "れる", "ない", "だ", "し"):
+                        if text.startswith(ve, found):
+                            found += len(ve)
+                            break
                     for p2 in ("が", "は", "も", "こそ", "だけ"):
                         if text.startswith(p2, found):
                             found += len(p2)
@@ -291,8 +315,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         total_w = sum(weights)
         eff_a = max(0.0, a - 0.15)  # lead-in: appear with speech onset
         cur_t = eff_a
-        usable_w = (width - 2 * margin_lr) * 0.96
-        max_block_h = height * 0.58
+        usable_w = width * 0.98
+        max_block_h = height * 0.68
         for i, sent in enumerate(sentences):
             sent_w = weights[i]
             sent_units = tokenize_units(sent)
@@ -311,7 +335,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         w += 0.25 * _w(m.group(0))
                     return w
                 eff_max = max((_eff_w_try(l) for l in clines_try), default=1.0)
-                if len(clines_try) <= 5 and len(clines_try) * fs_ev * 1.3 <= max_block_h \
+                if len(clines_try) <= 6 and len(clines_try) * fs_ev * 1.3 <= max_block_h \
                         and eff_max * fs_ev <= usable_w:
                     clines = clines_try
                     break
