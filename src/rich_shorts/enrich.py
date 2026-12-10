@@ -88,6 +88,27 @@ def resolve_karaoke(karaoke: bool, word_timings, script_json: str):
     return bool(karaoke), None
 
 
+def resolve_caption_style(caption_style, karaoke, word_timings, script_json: str):
+    """Resolve the effective caption style for enhance/compose.
+
+    ``caption_style=None`` keeps the legacy karaoke/word_timings
+    resolution. ``"classic"`` forces non-karaoke captions (word_timings
+    ignored); ``"karaoke"`` forces per-phrase \\\\kf sweeps (timings from
+    the argument or script, else width-proportional estimates).
+    Returns (karaoke_on, timings_or_None, style_label).
+    """
+    if caption_style is None:
+        on, timings = resolve_karaoke(karaoke, word_timings, script_json)
+        return on, timings, ("karaoke" if on else "classic")
+    style = str(caption_style).strip()
+    if style == "classic":
+        return False, None, "classic"
+    if style == "karaoke":
+        _on, timings = resolve_karaoke(True, word_timings, script_json)
+        return True, timings, "karaoke"
+    raise ValueError(f"未知の字幕スタイル {caption_style!r}（有効: classic / karaoke）")
+
+
 def resolve_scene_transitions(punch_in: bool, script_json: str) -> bool:
     """Scene-boundary punch-in + crossfade on/off.
 
@@ -393,7 +414,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             description: bool = False, description_path: str | None = None,
             hashtags=None, utm_source: str | None = None,
             utm_medium: str | None = None,
-            utm_campaign: str = "", utm_content: str = "") -> dict:
+            utm_campaign: str = "", utm_content: str = "",
+            hook_text: str | None = None, caption_style: str | None = None) -> dict:
     """Enhance an existing rendered mp4.
 
     burn_captions=False: do not burn ASS captions (input already has
@@ -433,7 +455,9 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     srt_spans = list(spans)  # unclipped: the .srt sidecar covers the full narration
     spans = _clip_last_span(spans, dur, effective_cta)
     caption_dialogues = 0
-    karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
+    karaoke_on, timings, caption_style_label = resolve_caption_style(
+        caption_style, karaoke, word_timings, script_json)
+    hook_title = title if hook_text is None else str(hook_text)
     punch_on = resolve_scene_transitions(punch_in, script_json)
     punch_zoom = min(0.5, max(0.0, punch_zoom))
     crossfade_sec = min(1.0, max(0.0, crossfade_sec))
@@ -450,8 +474,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
             caption_dialogues = sum(
                 1 for l in Path(ass_path).read_text(encoding="utf-8").splitlines()
                 if l.startswith("Dialogue:"))
-        _prepare_tmp(td, font, title, source_label or title, source_url)
-        vchain = _video_chain(width, height, dur, "captions.ass", title,
+        _prepare_tmp(td, font, hook_title, source_label or title, source_url)
+        vchain = _video_chain(width, height, dur, "captions.ass", hook_title,
                               source_label or title, source_url,
                               cta_sec=effective_cta,
                               burn_captions=burn_captions,
@@ -481,6 +505,8 @@ def enhance(input_mp4: str, script_json: str, out_mp4: str, font: str | None = N
     return {"mode": "enhance", "duration": round(dur, 2), "scenes": len(scenes),
             "out": out_mp4, "burn_captions": burn_captions,
             "burn_overlays": burn_overlays,
+            "caption_style": caption_style_label,
+            "hook_text": hook_title,
             "karaoke": bool(karaoke_on and burn_captions),
             "word_timing_count": len(timings) if timings else 0,
             "punch_in": bool(punch_on),
@@ -503,7 +529,8 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             description: bool = False, description_path: str | None = None,
             hashtags=None, utm_source: str | None = None,
             utm_medium: str | None = None,
-            utm_campaign: str = "", utm_content: str = "") -> dict:
+            utm_campaign: str = "", utm_content: str = "",
+            hook_text: str | None = None, caption_style: str | None = None) -> dict:
     """Compose a rich short; V7 publish artifacts as in enhance()
     (all default off, emitted beside the output after rendering)."""
     if cta_sec is None:
@@ -518,7 +545,9 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
     spans = cap.segment_times(scenes, dur, voice_wav=voice_wav, expected_groups=sum(counts))
     srt_spans = list(spans)  # unclipped: the .srt sidecar covers the full narration
     spans = _clip_last_span(spans, dur, cta_sec)
-    karaoke_on, timings = resolve_karaoke(karaoke, word_timings, script_json)
+    karaoke_on, timings, caption_style_label = resolve_caption_style(
+        caption_style, karaoke, word_timings, script_json)
+    hook_title = title if hook_text is None else str(hook_text)
     boundaries = [a for a, _ in spans[1:]]
     punch_on = resolve_scene_transitions(punch_in, script_json)
     punch_zoom = min(0.5, max(0.0, punch_zoom))
@@ -530,7 +559,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
         cap.make_ass(os.path.join(td, "captions.ass"), scenes, spans, width, height,
                      font_name=font_family_for(font), karaoke=karaoke_on, word_timings=timings)
         _write_pops(os.path.join(td, "pops.wav"), dur, boundaries)
-        _prepare_tmp(td, font, title, source_label or title, source_url)
+        _prepare_tmp(td, font, hook_title, source_label or title, source_url)
         zoom_expr = f"1+0.07*on/({fps}*{dur:.2f})"
         bgchain = (
             f"[0:v]scale={width*2}:{height*2}:force_original_aspect_ratio=increase,"
@@ -541,7 +570,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
             f"crop={width*2}:{height*2},fps={fps},"
             f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={width}x{height}[bg]"
         )
-        vchain = _video_chain(width, height, dur, "captions.ass", title,
+        vchain = _video_chain(width, height, dur, "captions.ass", hook_title,
                               source_label or title, source_url, cta_sec=cta_sec)
         trans = (_transition_chain(width, height, float(fps), trans_bounds,
                                    punch_zoom, crossfade_sec) if punch_on else "")
@@ -578,6 +607,7 @@ def compose(bg: str, voice_wav: str, bgm_wav: str, script_json: str, out_mp4: st
         srt_spans=srt_spans)
     return {"mode": "compose", "duration": round(dur, 2), "scenes": len(scenes),
             "boundaries": [round(b, 2) for b in boundaries], "out": out_mp4,
+            "caption_style": caption_style_label, "hook_text": hook_title,
             "karaoke": bool(karaoke_on),
             "word_timing_count": len(timings) if timings else 0,
             "punch_in": bool(punch_on),

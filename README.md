@@ -101,6 +101,21 @@ rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 
 
 戻り値の `srt` / `srt_cues` / `thumbnail` / `thumbnail_time` / `thumbnail_score` / `thumbnail_candidates` / `description` / `description_url` / `hashtags` で確認できます。
 
+## A/Bバリアント（字幕スタイル2種 × フック文言2種）
+
+同一台本から字幕スタイル2種（`classic`＝通常字幕／`karaoke`＝`\kf`ハイライト）とフック文言2種の組み合わせ4バリアントをレンダーし、比較用台帳へ1バリアント1行ずつ記録します。
+
+```bash
+rich-shorts ab-variants --input short.mp4 --script script.json --out-dir ab/ \
+  --hook "電気代ゼロの仕組み" --hook "停電でも暮らせる家"
+# -> ab/short_classic-A.mp4 / short_classic-B.mp4 / short_karaoke-A.mp4 / short_karaoke-B.mp4
+# 台帳は既定 ab/ab_ledger.jsonl（--ledger で変更可）
+```
+
+- **フック文言**: `--hook` を2件指定するか、台本JSONの `ab_hooks`／`hooks`／`hook_variants`、無ければ導出（A=タイトル、B=初出文。重なる場合は疑問形に変形して相異化）を使います。
+- **台帳形式**: site-revenue-tools の実験台帳と同一の6キーJSONL（`ts/kind/name/metric/value/note`）で、`kind=shorts-ab`、`name=<台本sha256先頭12桁>:<バリアントID>`、`metric=generated`、`value=1.0`、`note` にスタイル・フック・出力先・Dialogue数・尺を記録します。そのまま相手側の `ledger.load/summary` で集計でき、後から同一 `name` で `views` 等の実績行を追加すれば比較できます（台帳は追記専用）。
+- **単体レンダー**: `enhance`／`compose` の `--hook-text`／`--caption-style`（APIは `hook_text=`／`caption_style=`）でも1バリアントだけ焼けます。戻り値に `caption_style`／`hook_text` が含まれます。
+
 ## Tests
 
 ```bash

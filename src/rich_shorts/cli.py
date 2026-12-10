@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import accent, captions as cap, enrich, publish as pub
+from . import accent, captions as cap, enrich, publish as pub, variants as var
 
 
 def _add_publish_args(p) -> None:
@@ -26,6 +26,13 @@ def _add_publish_args(p) -> None:
     p.add_argument("--utm-medium", default=None, help="UTM utm_medium（既定: shorts）")
     p.add_argument("--utm-campaign", default="", help="UTM utm_campaign")
     p.add_argument("--utm-content", default="", help="UTM utm_content")
+
+
+def _add_variant_args(p) -> None:
+    p.add_argument("--hook-text", default=None,
+                   help="フック表示文言を上書き（既定: 台本title）。A/Bの単体レンダー用")
+    p.add_argument("--caption-style", choices=["classic", "karaoke"], default=None,
+                   help="字幕スタイル（classic=通常 / karaoke=\\\\kfハイライト）。既定は --karaoke/台本解決")
 
 
 def _publish_kwargs(args) -> dict:
@@ -70,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--crossfade-seconds", type=float, default=0.30,
                    help="クロスフェード秒数（既定0.30、0で無効）")
     _add_publish_args(p)
+    _add_variant_args(p)
 
     p = sub.add_parser("compose", help="compose a rich short from bg + voice + BGM + script")
     p.add_argument("--bg", required=True); p.add_argument("--voice", required=True)
@@ -90,6 +98,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--crossfade-seconds", type=float, default=0.30,
                    help="クロスフェード秒数（既定0.30、0で無効）")
     _add_publish_args(p)
+    _add_variant_args(p)
+
+    p = sub.add_parser("ab-variants",
+                       help="同一台本から字幕スタイル2種×フック文言2種=4バリアントをレンダーし比較台帳へ1行ずつ記録")
+    p.add_argument("--input", required=True); p.add_argument("--script", required=True)
+    p.add_argument("--out-dir", required=True)
+    p.add_argument("--ledger", default=None,
+                   help="台帳JSONL出力先（既定: <out-dir>/ab_ledger.jsonl。site-revenue-tools形式）")
+    p.add_argument("--hook", action="append", default=None,
+                   help="フック文言を1件追加（2件指定でA/Bを明示。未指定時は台本/導出）")
+    p.add_argument("--font", default=None)
+    p.add_argument("--source-url", default=""); p.add_argument("--source-label", default="")
+    p.add_argument("--format", choices=["mp4", "webm"], default="mp4")
+    p.add_argument("--no-loudnorm", action="store_true")
+    p.add_argument("--cta-seconds", type=float, default=None)
+    p.add_argument("--word-timings", default=None)
 
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
@@ -115,6 +139,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--utm-campaign", default=""); p.add_argument("--utm-content", default="")
 
     args = ap.parse_args(argv)
+    if args.cmd == "ab-variants":
+        res = var.enhance_variants(
+            args.input, args.script, args.out_dir, ledger_path=args.ledger,
+            hooks=args.hook, font=args.font, source_url=args.source_url,
+            source_label=args.source_label, loudnorm=not args.no_loudnorm,
+            fmt=args.format, cta_sec=args.cta_seconds,
+            word_timings=args.word_timings)
+        slim = {k: res[k] for k in ("script_id", "variant_count", "ledger", "ledger_lines")}
+        slim["variants"] = [
+            {"variant_id": v["variant_id"], "caption_style": v["caption_style"],
+             "hook_label": v["hook_label"], "hook_text": v["hook_text"],
+             "out": v["out"], "record": v["record"],
+             "caption_dialogues": v["result"].get("caption_dialogues")}
+            for v in res["variants"]]
+        print(json.dumps(slim, ensure_ascii=False))
+        return 0
     if args.cmd == "thumbnail":
         title, spans = args.title, None
         if args.script:
@@ -166,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                              karaoke=args.karaoke, word_timings=args.word_timings,
                              punch_in=args.punch_in, punch_zoom=args.punch_zoom,
                              crossfade_sec=args.crossfade_seconds,
+                             hook_text=args.hook_text, caption_style=args.caption_style,
                              **_publish_kwargs(args))
     else:
         res = enrich.compose(args.bg, args.voice, args.bgm, args.script, args.out, args.font,
@@ -174,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
                              karaoke=args.karaoke, word_timings=args.word_timings,
                              punch_in=args.punch_in, punch_zoom=args.punch_zoom,
                              crossfade_sec=args.crossfade_seconds,
+                             hook_text=args.hook_text, caption_style=args.caption_style,
                              **_publish_kwargs(args))
     print(json.dumps(res, ensure_ascii=False))
     return 0
