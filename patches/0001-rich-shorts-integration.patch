@@ -1,0 +1,71 @@
+--- a/tools/shorts_generator/generator.py
++++ b/tools/shorts_generator/generator.py
+@@ -35,6 +35,45 @@
+ SAFE_MARGIN = 80  # 左右セーフゾーン（見切れ防止）
+ MAX_CONTENT_WIDTH = WIDTH - (SAFE_MARGIN * 2)  # 920px
+ 
++# --- rich-shorts integration (optional; env-gated, default OFF) ---
++# RICH_SHORTS_INTEGRATION=1 のときだけ、最終連結後の mp4 に対して rich-shorts
++# の enhance（プログレスバー・loudnorm・48kHz/faststart）を後付けし、
++# "<id>_rich.mp4" を返す。未設定／"0" のときは rich-shorts を一切 import
++# せず、従来動作と同一（戻り値・出力先・画質すべて不変）。
++# RICH_SHORTS_PATH: rich-shorts の src へのパス（既定 ~/oss/rich-shorts/src）
++# RICH_SHORTS_PUNCH_IN=1: シーン境界パンチイン＋クロスフェードも有効化
++_RICH_ON_VALUES = ("1", "true", "yes", "on")
++
++
++def rich_shorts_enabled() -> bool:
++    """RICH_SHORTS_INTEGRATION が有効値のときだけ True（既定 OFF）。"""
++    return os.environ.get("RICH_SHORTS_INTEGRATION", "").strip().lower() in _RICH_ON_VALUES
++
++
++def _apply_rich_shorts(final_mp4: str, script_json_path: str) -> str:
++    """OFF 時は final_mp4 をそのまま返す。ON 時のみ rich-shorts で後付けし
++    "<stem>_rich.mp4" を返す。
++
++    generator 出力はカード画像内に字幕・テロップが焼き込み済みのため、
++    二重焼き付けを避けるよう burn_captions=False / burn_overlays=False で
++    呼ぶ（プログレスバー・loudnorm・48kHz/faststart は維持される）。
++    """
++    if not rich_shorts_enabled():
++        return final_mp4
++    rich_src = os.environ.get("RICH_SHORTS_PATH") or os.path.expanduser("~/oss/rich-shorts/src")
++    if rich_src not in sys.path:
++        sys.path.insert(0, rich_src)
++    from rich_shorts.enrich import enhance as _rich_enhance
++
++    stem = final_mp4[:-4] if final_mp4.lower().endswith(".mp4") else final_mp4
++    rich_mp4 = stem + "_rich.mp4"
++    punch = os.environ.get("RICH_SHORTS_PUNCH_IN", "").strip().lower() in _RICH_ON_VALUES
++    info = _rich_enhance(final_mp4, script_json_path, rich_mp4,
++                         burn_captions=False, burn_overlays=False, punch_in=punch)
++    print(f"✨ rich-shorts 後付け完了 (punch_in={info.get('punch_in')}, "
++          f"duration={info.get('duration')}s): {rich_mp4}")
++    return rich_mp4
++
+ # 多彩な音声キャラクタープリセット
+ VOICE_PRESETS = {
+     "pottle": {
+@@ -702,7 +741,9 @@
+     print(f"🎨 フォント: Google Noto Sans JP (Black 900 / Bold 700)")
+     print(f"🎙️ ボイス: {preset_info['desc']}")
+     print("==================================================================")
+-    return final_mp4
++    # rich-shorts integration: RICH_SHORTS_INTEGRATION=1 のときだけ後付けし
++    # "<id>_rich.mp4" を返す。OFF 時は従来どおり final_mp4 を返す（同一動作）。
++    return _apply_rich_shorts(final_mp4, script_json_path)
+ 
+ if __name__ == "__main__":
+     import argparse
+@@ -721,7 +762,11 @@
+     parser.add_argument("--bgm-gain", type=float, default=0.22, help="BGMの音量（既定0.22）")
+     parser.add_argument("--no-bgm", action="store_true", help="BGMなしで生成")
+     parser.add_argument("--video-bg", default=None, help="シネマティック動画背景（Google Veo等）のファイル名またはパス")
++    parser.add_argument("--rich-shorts", action="store_true",
++                        help="rich-shorts 後付けを有効化（環境変数 RICH_SHORTS_INTEGRATION=1 と同等。既定OFF）")
+ 
+     args = parser.parse_args()
++    if args.rich_shorts:
++        os.environ["RICH_SHORTS_INTEGRATION"] = "1"
+     bgm = None if args.no_bgm else (args.bgm or resolve_theme(args.lab))
+     generate_shorts(args.script, voice_preset=args.voice, bgm_path=bgm, bgm_gain=args.bgm_gain, video_bg=args.video_bg)
