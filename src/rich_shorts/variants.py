@@ -276,6 +276,7 @@ def ab_report(paths) -> dict:
         records.extend(load_ledger(p))
     gen: list[dict] = []
     other_metrics: dict[tuple, dict] = {}
+    other_ts: dict[tuple, list] = {}
     for r in records:
         if r.get("kind") and r.get("kind") != LEDGER_KIND:
             continue
@@ -288,6 +289,7 @@ def ab_report(paths) -> dict:
             key = (sid, vid)
             other_metrics.setdefault(key, {}).setdefault(metric, []).append(
                 float(r.get("value", 0) or 0))
+            other_ts.setdefault(key, []).append(r.get("ts"))
             continue
         duration, size = note["duration"], note["size"]
         out_path = note["out"]
@@ -308,18 +310,42 @@ def ab_report(paths) -> dict:
         groups: dict[tuple, list[dict]] = {}
         for g in gen:
             groups.setdefault(keyfn(g), []).append(g)
+        # Names seen only under non-generated metrics (e.g. an
+        # ``uploaded``/``views`` seed ledger with no ``generated``
+        # anchor) still get a row, with generated=0.
+        group_other_ts: dict[tuple, list] = {}
+        for (sid, vid), tss in other_ts.items():
+            gkey = keyfn({"script_id": sid, "variant_id": vid})
+            groups.setdefault(gkey, [])
+            group_other_ts.setdefault(gkey, []).extend(tss)
         rows = []
         for key in sorted(groups):
             items = groups[key]
             sid, vid = key if len(key) == 2 else ("", key[0])
-            metrics = {m: _num_stats(v) for m, v in
-                       other_metrics.get((sid, vid), {}).items()}
+            # For variant grouping, merge metrics of all scripts sharing it.
+            if len(key) == 2:
+                metrics_src = [other_metrics.get((sid, vid), {})]
+                all_ts = [i["ts"] for i in items] or group_other_ts.get(key, [])
+            else:
+                metrics_src = [m for (s2, v2), m in other_metrics.items()
+                               if v2 == vid]
+                all_ts = [i["ts"] for i in items]
+                if not all_ts:
+                    for (s2, v2), tss in other_ts.items():
+                        if v2 == vid:
+                            all_ts.extend(tss)
+            merged: dict[str, list] = {}
+            for src in metrics_src:
+                for m, vals in src.items():
+                    merged.setdefault(m, []).extend(vals)
+            metrics = {m: _num_stats(v) for m, v in merged.items()}
             rows.append({
                 "script_id": sid, "variant_id": vid, "generated": len(items),
                 "duration": _num_stats([i["duration"] for i in items]),
                 "size": _num_stats([i["size"] for i in items]),
                 "dialogues": _num_stats([i["dialogues"] for i in items]),
-                "first_ts": items[0]["ts"], "last_ts": items[-1]["ts"],
+                "first_ts": all_ts[0] if all_ts else None,
+                "last_ts": all_ts[-1] if all_ts else None,
                 "styles": sorted({i["style"] for i in items if i["style"]}),
                 "hooks": sorted({i["hook"] for i in items if i["hook"]}),
                 "metrics": metrics,

@@ -67,6 +67,33 @@ class TestAbReport(unittest.TestCase):
             self.assertIn("4.00 (3.00-5.00, n=2)", text)
             self.assertIn("2000 (1000-3000, n=2)", text)
 
+    def test_metrics_only_names_appear_with_generated_zero(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            led = d / "ab3.jsonl"
+            rows = [
+                _rec("2026-12-11T00:00:00+00:00", "seedAAA:uploaded",
+                     metric="uploaded", value=1.0,
+                     note="video_id=abc slug=s1"),
+                _rec("2026-12-12T00:00:00+00:00", "seedAAA:uploaded",
+                     metric="views", value=500.0,
+                     note="video_id=abc slug=s1"),
+            ]
+            led.write_text("\n".join(
+                json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                encoding="utf-8")
+            rep = var.ab_report(led)
+            self.assertEqual(rep["generated"], 0)
+            self.assertEqual(len(rep["by_script_variant"]), 1)
+            row = rep["by_script_variant"][0]
+            self.assertEqual(row["generated"], 0)
+            self.assertEqual(row["metrics"]["uploaded"]["mean"], 1.0)
+            self.assertEqual(row["metrics"]["views"]["mean"], 500.0)
+            self.assertEqual(row["first_ts"], "2026-12-11T00:00:00+00:00")
+            text = var.format_ab_report(rep, by="script")
+            self.assertIn("| seedAAA | uploaded | 0 |", text)
+            self.assertIn("views=500", text)
+
     def test_missing_and_empty_ledger(self):
         with tempfile.TemporaryDirectory() as td:
             rep = var.ab_report(Path(td) / "missing.jsonl")
