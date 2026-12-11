@@ -125,6 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--word-timings", default=None)
     _add_safe_zone_arg(p)
 
+    p = sub.add_parser("ab-report",
+                       help="site-revenue-tools形式のshorts-ab台帳をバリアント別に集計し表形式レポートで出力")
+    p.add_argument("--ledger", action="append", required=True,
+                   help="台帳JSONL（複数指定可。例: --ledger ab_ledger.jsonl --ledger ab2.jsonl）")
+    p.add_argument("--out", default=None, help="レポート書き出し先（未指定時は標準出力のみ）")
+    p.add_argument("--format", choices=["table", "json"], default="table",
+                   help="table=Markdown表 / json=生集計JSON（既定table）")
+
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
     p.add_argument("--script", required=True, help="script JSON with scenes[].narration")
@@ -164,6 +172,16 @@ def main(argv: list[str] | None = None) -> int:
              "caption_dialogues": v["result"].get("caption_dialogues")}
             for v in res["variants"]]
         print(json.dumps(slim, ensure_ascii=False))
+        return 0
+    if args.cmd == "ab-report":
+        report = var.ab_report(args.ledger)
+        text = (json.dumps(report, ensure_ascii=False, indent=1)
+                if args.format == "json" else var.format_ab_report(report))
+        if args.out:
+            from pathlib import Path as _P
+            _P(args.out).parent.mkdir(parents=True, exist_ok=True)
+            _P(args.out).write_text(text, encoding="utf-8")
+        print(text, end="" if text.endswith("\n") else "\n")
         return 0
     if args.cmd == "thumbnail":
         title, spans = args.title, None

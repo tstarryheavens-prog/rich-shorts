@@ -205,6 +205,161 @@ def summary(path) -> list[dict]:
     return rows
 
 
+def parse_note(note) -> dict:
+    """Parse the free-form ``note`` written by ``ledger_record``.
+
+    Legacy notes may lack ``size=``; ``hook_text`` may contain spaces,
+    so it is captured up to the following `` out=`` key (or end of
+    string). Missing/unparsable values come back as ``None``.
+    """
+    text = str(note or "")
+    out: dict = {"style": None, "hook": None, "hook_text": None,
+                 "out": None, "dialogues": None, "duration": None, "size": None}
+    m = re.search(r"(?:^|\s)style=(\S+)", text)
+    if m:
+        out["style"] = m.group(1)
+    m = re.search(r"(?:^|\s)hook=(\S+)", text)
+    if m:
+        out["hook"] = m.group(1)
+    m = re.search(r"hook_text=(.*)$", text)
+    if m:
+        rest = m.group(1)
+        cut = re.search(r"\s+out=", rest)
+        out["hook_text"] = rest[:cut.start()] if cut else rest
+    m = re.search(r"(?:^|\s)out=(\S+)", text)
+    if m:
+        out["out"] = m.group(1) or None
+    for key, pat in (("dialogues", r"dialogues=(\S+)"),
+                     ("duration", r"duration=(\S+)"),
+                     ("size", r"(?:^|\s)size=(\S+)")):
+        m = re.search(pat, text)
+        if m:
+            try:
+                v = float(m.group(1))
+                out[key] = int(v) if key != "duration" and v == int(v) else v
+            except ValueError:
+                pass
+    return out
+
+
+def _num_stats(vals) -> dict:
+    vals = [float(v) for v in vals if v is not None]
+    if not vals:
+        return {"n": 0, "mean": None, "min": None, "max": None}
+    return {"n": len(vals), "mean": round(sum(vals) / len(vals), 6),
+            "min": min(vals), "max": max(vals)}
+
+
+def _split_name(name: str) -> tuple[str, str]:
+    if ":" in (name or ""):
+        sid, vid = name.split(":", 1)
+        return sid, vid
+    return "", (name or "")
+
+
+def ab_report(paths) -> dict:
+    """Aggregate ``shorts-ab`` ledger rows into a variant report.
+
+    ``paths`` is one ledger path or a list of them (a missing file is
+    treated as empty, mirroring ``load_ledger``). For each
+    ``metric=generated`` row the duration/dialogues/size are taken
+    from ``note`` when present, falling back to measuring the
+    ``out=`` file (stat size + ffprobe duration) when it exists --
+    so ledgers written before ``size=`` was recorded still report.
+    Non-generated metrics (views, ...) are summarised per name under
+    ``metrics`` on each script/variant row.
+    """
+    if isinstance(paths, (str, Path)):
+        paths = [paths]
+    records: list[dict] = []
+    for p in paths or []:
+        records.extend(load_ledger(p))
+    gen: list[dict] = []
+    other_metrics: dict[tuple, dict] = {}
+    for r in records:
+        if r.get("kind") and r.get("kind") != LEDGER_KIND:
+            continue
+        sid, vid = _split_name(str(r.get("name") or ""))
+        note = parse_note(r.get("note"))
+        if not vid and note["style"] and note["hook"]:
+            vid = f"{note['style']}-{note['hook']}"
+        metric = str(r.get("metric") or "")
+        if metric != LEDGER_METRIC:
+            key = (sid, vid)
+            other_metrics.setdefault(key, {}).setdefault(metric, []).append(
+                float(r.get("value", 0) or 0))
+            continue
+        duration, size = note["duration"], note["size"]
+        out_path = note["out"]
+        if out_path and Path(out_path).is_file():
+            if size is None:
+                size = Path(out_path).stat().st_size
+            if duration is None:
+                try:
+                    duration = round(float(cap.probe_duration(out_path)), 6)
+                except Exception:
+                    duration = None
+        gen.append({"script_id": sid, "variant_id": vid or "(unknown)",
+                    "style": note["style"], "hook": note["hook"],
+                    "hook_text": note["hook_text"], "out": out_path,
+                    "duration": duration, "size": size,
+                    "dialogues": note["dialogues"], "ts": r.get("ts")})
+    def _group(keyfn):
+        groups: dict[tuple, list[dict]] = {}
+        for g in gen:
+            groups.setdefault(keyfn(g), []).append(g)
+        rows = []
+        for key in sorted(groups):
+            items = groups[key]
+            sid, vid = key if len(key) == 2 else ("", key[0])
+            metrics = {m: _num_stats(v) for m, v in
+                       other_metrics.get((sid, vid), {}).items()}
+            rows.append({
+                "script_id": sid, "variant_id": vid, "generated": len(items),
+                "duration": _num_stats([i["duration"] for i in items]),
+                "size": _num_stats([i["size"] for i in items]),
+                "dialogues": _num_stats([i["dialogues"] for i in items]),
+                "first_ts": items[0]["ts"], "last_ts": items[-1]["ts"],
+                "styles": sorted({i["style"] for i in items if i["style"]}),
+                "hooks": sorted({i["hook"] for i in items if i["hook"]}),
+                "metrics": metrics,
+            })
+        return rows
+    return {
+        "ledgers": [str(p) for p in (paths or [])],
+        "total_rows": len(records), "generated": len(gen),
+        "by_variant": _group(lambda g: (g["variant_id"],)),
+        "by_script_variant": _group(lambda g: (g["script_id"], g["variant_id"])),
+        "records": gen,
+    }
+
+
+def _fmt_stat(s: dict, digits: int = 2) -> str:
+    if not s.get("n"):
+        return "-"
+    return f"{s['mean']:.{digits}f} ({s['min']:.{digits}f}-{s['max']:.{digits}f}, n={s['n']})"
+
+
+def format_ab_report(report: dict) -> str:
+    """Render ``ab_report`` as a markdown table (variant rollup)."""
+    lines = [
+        "# Shorts A/B variant report",
+        "",
+        f"- ledgers: {', '.join(report.get('ledgers') or []) or '-'}",
+        f"- total_rows: {report.get('total_rows', 0)}",
+        f"- generated: {report.get('generated', 0)}",
+        "",
+        "| variant | generated | duration_s mean (min-max, n) | size_bytes mean (min-max, n) | dialogues mean (min-max, n) | last_ts |",
+        "|---|---:|---|---|---|---|",
+    ]
+    for r in report.get("by_variant") or []:
+        lines.append(
+            f"| {r['variant_id']} | {r['generated']} | "
+            f"{_fmt_stat(r['duration'])} | {_fmt_stat(r['size'], 0)} | "
+            f"{_fmt_stat(r['dialogues'], 1)} | {r.get('last_ts') or '-'} |")
+    return "\n".join(lines) + "\n"
+
+
 def make_variant_ass(spec: dict, scenes: list[dict], spans, path: str,
                      width: int = 1080, height: int = 1920,
                      font_name: str = "Zen Maru Gothic", safe_zone=None) -> str:
@@ -245,10 +400,11 @@ def enhance_variants(input_mp4: str, script_json: str, out_dir: str, ledger_path
             cta_sec=cta_sec, word_timings=word_timings,
             caption_style=spec["caption_style"], hook_text=spec["hook_text"],
             safe_zone=safe_zone)
+        _size = out_path.stat().st_size if out_path.exists() else None
         rec = ledger_record(
             spec, out=str(out_path),
             note_extra=(f"dialogues={res.get('caption_dialogues')} "
-                        f"duration={res.get('duration')}"))
+                        f"duration={res.get('duration')} size={_size}"))
         append_ledger(ledger, [rec])
         rendered.append({**spec, "out": str(out_path), "record": rec, "result": res})
     return {
