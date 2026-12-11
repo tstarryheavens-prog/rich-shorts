@@ -4,3 +4,4 @@ __pycache__/
 examples/*.mp4
 examples/*.webm
 examples/*.png
+ffmpeg-*.log
