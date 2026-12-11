@@ -29,7 +29,7 @@
 
 ## 次段2（2026-12-11追加・未着手）
 - [x] 2026-12-11: shorts_generator統合パッチの実台本検証: V9はスタブ台本のみの検証だった。実台本3本でパッチON/OFFを各レンダーし、画質指標・処理時間・サイズの実測表を作成して「適用すべきか」の判断資料にする（パッチ自体の適用は行わない）。新規 `patches/verify_real_scripts.py`（実台本3本 smartailife/nanbyo/aichi-high で baseline/OFF/ON をスクラップコピーへレンダー。edge_tts は sine スタブでネットワーク依存遮断、Veo 背景は未コピー＝通常背景フォールバックで統一）。実測表: 各台本 5.12s・0.43〜0.49MB・処理時間 base/off/on 約2.0/2.2/2.8s。OFF は baseline と等価（frame_mae 0.000・framehash 153件一致）。ON は OFF と差異（frame_mae 0.257〜0.323・framehash 不一致・44100→48000Hz）。判定は3本とも OK（OFF=baseline・ON≠OFF・ON 48kHz）。テストに `tests/test_real_script_equivalence.py`（実台本1本でスクリプト実行し判定 OK・実測値検証）を追加し全47件通過
-- [ ] compose複合検証: カラオケ字幕+セーフゾーン(shorts)を同時に有効化したcomposeを実音声(単体ナレーションwav)でレンダー検証する。CC0実証で見つかった「完成ミックス音声の流用によるBGM二重化」を避ける標準手順をREADMEに明記する
+- [x] 2026-12-11: compose複合検証: カラオケ字幕+セーフゾーン(shorts)を同時に有効化したcomposeを実音声(単体ナレーションwav)でレンダー検証する。CC0実証で見つかった「完成ミックス音声の流用によるBGM二重化」を避ける標準手順をREADMEに明記する — 実測: edge-tts tech_proで合成した単体ナレーションwav(13.056s・無音区間3検出=ミックスなしを確認)+別ファイルのnanbyo.loop.wav+CC0背景でcompose(karaoke=True,safe_zone=shorts)を実レンダー。戻り値 karaoke=true/caption_style=karaoke/safe_zone=shorts/safe_margins={left49,right162,top192,bottom538,cx483}(1080x1920)。出力12,343,060B・13.44s・h264 1080x1920・aac 48kHz/2ch・無音区間0件・max -4.0dB/mean -16.3dB・faststart有。フレーム目視(2s/7s): カラオケ黄色スイープ進行中を確認、字幕は中央下寄りで下部・右端UIを回避、二重なし。標準手順(単体判定=silencedetectで文間無音検出/ミックス済みは無音0件)をREADME「composeへの音声の渡し方」に明記。検証は tests/test_compose_combo.py 追加で全49件通過
 - [ ] A/B台帳の集計レポート: site-revenue-toolsのledger形式で蓄積されたshorts-ab行を集計し、バリアント別の生成数・尺・サイズ・Dialogue数を表形式レポートとして出力できるコマンド/スクリプトを追加する
 
 ## 運用ルール（自律推進時）

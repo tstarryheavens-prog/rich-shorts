@@ -59,6 +59,17 @@ rich-shorts compose --bg bg.mp4 --voice narration.wav --bgm lab.loop.wav \
 
 フォントは丸みのある崩した感じの **Zen Maru Gothic Bold**（同梱・OFL、`assets/fonts/`）を既定とし、ASSのフォント名解決には fontconfig が使われます（同梱フォントを `~/.local/share/fonts` 等へ入れて `fc-cache` してください）。`--font` / `RICH_SHORTS_FONT` で差し替え可能です。
 
+## composeへの音声の渡し方（BGM二重化の回避・標準手順）
+
+`compose` は `--voice`（ナレーション）と `--bgm`（ラボテーマloop等）を別々に受け、内部でサイドチェイン・ダッキングして混ぜます。**`--voice` には単体ナレーションwavだけを渡してください**。完成ミックス済みのmp4から抽出した音声を渡すと、その音声に既に入っているBGMの上に `--bgm` が重なり、BGMが二重に聞こえます（CC0 compose実証で確認した欠陥）。
+
+1. ナレーション単体wavを用意する: TTSの出力wav、または生成器の中間物（最終ミックス前の音声）。edge-tts等で新規合成する場合はテキストから直接合成し、BGMを混ぜない。
+2. 単体かどうかを実測で確かめる: 単体ナレーションは文間に無音があるため、`silencedetect=noise=-45dB:d=0.5` で無音区間が検出されます（ミックス済み音声はBGMが下に敷かれ無音区間0件になります）。逆に無音0件の音声を `--voice` に使う場合はミックス済みを疑うこと。
+3. `--bgm` には音声とは別ファイルのテーマloopを渡す（音声ファイルをBGMに流用しない。テストのスタブでも別ファイルにする）。
+4. レンダー後は戻り値 `karaoke` / `safe_zone` / `safe_margins` と、ffprobe（48kHz）＋無音区間0件（BGMが下に入っている証拠）で確認する。
+
+カラオケ字幕とセーフゾーンの複合（`--karaoke --safe-zone shorts`）もこの手順で検証済み: ASSに `\kf` が入り、字幕アンカーがShortsの安全帯（下部28%・右端15%回避）へ移動します（検証: `tests/test_compose_combo.py`、実レンダーQC表はプロジェクト側レポート参照）。
+
 ## Accent check / fix
 
 TTSの文中でピッチが不自然に落ちる箇所（例：電気代の「だ」で下がる）を検出できます。
