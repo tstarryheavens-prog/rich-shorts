@@ -94,6 +94,46 @@ class TestAbReport(unittest.TestCase):
             self.assertEqual(row["size"]["mean"], float(mp4.stat().st_size))
             self.assertAlmostEqual(row["duration"]["mean"], 2.0, delta=0.2)
 
+    def test_format_by_script_detail_table(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            led = d / "ab2.jsonl"
+            rows = [
+                _rec("2026-12-11T00:00:00+00:00", "scriptBBB:karaoke-B",
+                     note="style=karaoke hook=B hook_text=Y out=/no/d.mp4 dialogues=2 duration=6.0 size=5000"),
+                _rec("2026-12-11T01:00:00+00:00", "scriptBBB:karaoke-B",
+                     metric="views", value=98765.0),
+                _rec("2026-12-11T02:00:00+00:00", "scriptBBB:karaoke-B",
+                     metric="likes", value=321.0),
+            ] + json.loads("[" + Path(self._ledger(d)).read_text(encoding="utf-8").splitlines()[0] + "]")
+            led.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                           encoding="utf-8")
+            rep = var.ab_report(led)
+            text = var.format_ab_report(rep, by="script")
+            self.assertIn("- by: script", text)
+            self.assertIn("| script | variant |", text)
+            self.assertIn("| scriptBBB | karaoke-B | 1 |", text)
+            self.assertIn("views=98765 (98765-98765, n=1)", text)
+            self.assertIn("likes=321 (321-321, n=1)", text)
+            self.assertIn("| scriptAAA | classic-A | 1 |", text)
+            # default stays variant rollup, and bad axis is rejected
+            self.assertIn("| variant |", var.format_ab_report(rep))
+            with self.assertRaises(ValueError):
+                var.format_ab_report(rep, by="bogus")
+            # CLI --by script (table) and --by script --format json
+            buf = _io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["ab-report", "--ledger", str(led), "--by", "script"])
+            self.assertEqual(rc, 0)
+            self.assertIn("| scriptBBB | karaoke-B | 1 |", buf.getvalue())
+            buf = _io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["ab-report", "--ledger", str(led),
+                               "--by", "script", "--format", "json"])
+            self.assertEqual(rc, 0)
+            got = json.loads(buf.getvalue())
+            self.assertEqual(got["by_script_variant"][0]["script_id"], "scriptAAA")
+
     def test_cli_table_json_and_out_file(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)

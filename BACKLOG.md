@@ -32,8 +32,9 @@
 - [x] 2026-12-11: compose複合検証: カラオケ字幕+セーフゾーン(shorts)を同時に有効化したcomposeを実音声(単体ナレーションwav)でレンダー検証する。CC0実証で見つかった「完成ミックス音声の流用によるBGM二重化」を避ける標準手順をREADMEに明記する — 実測: edge-tts tech_proで合成した単体ナレーションwav(13.056s・無音区間3検出=ミックスなしを確認)+別ファイルのnanbyo.loop.wav+CC0背景でcompose(karaoke=True,safe_zone=shorts)を実レンダー。戻り値 karaoke=true/caption_style=karaoke/safe_zone=shorts/safe_margins={left49,right162,top192,bottom538,cx483}(1080x1920)。出力12,343,060B・13.44s・h264 1080x1920・aac 48kHz/2ch・無音区間0件・max -4.0dB/mean -16.3dB・faststart有。フレーム目視(2s/7s): カラオケ黄色スイープ進行中を確認、字幕は中央下寄りで下部・右端UIを回避、二重なし。標準手順(単体判定=silencedetectで文間無音検出/ミックス済みは無音0件)をREADME「composeへの音声の渡し方」に明記。検証は tests/test_compose_combo.py 追加で全49件通過
 - [x] 2026-12-11: A/B台帳の集計レポート: `variants.ab_report(paths)`（複数台帳可・欠落ファイルは空として扱う）が `shorts-ab` 行を集計し、バリアント別（`by_variant`）と台本別内訳（`by_script_variant`、`views`等の他metric集計付き）に生成数・尺・サイズ・Dialogue数（n/mean/min/max）・first/last_tsを返す。値の優先順位は note記録値→`out=`ファイル実測（stat/ffprobe）で、`size=`欠落の旧台帳にもフォールバック。`format_ab_report` がMarkdown表を生成し、CLI `ab-report --ledger … [--out …] [--format table|json]` を追加。併せて `enhance_variants` の台帳noteに `size=` も記録するよう拡張（旧6キー形式は不変・note内追記のみ）。検証: `tests/test_ab_report.py` 追加で全54件通過（note解析（フック文言中の空白含む）・バリアント/台本別集計・他kind除外・欠落台帳・旧台帳のファイル実測フォールバック・CLI表/JSON/--out）。実測（実レンダー4本・台本ID `aca538c9807f`）: 台帳noteに `size=212865` 等が入り、`ab-report` が4バリアント行（各generated=1・duration 2.00s・dialogues 2.0・size 210,072〜213,043B）を表出力
 
-## 次段3（2026-12-11追加・未着手）
-- [ ] A/Bレポートの台本別詳細表: `ab-report` に `--by script` を追加し、`by_script_variant`（台本×バリアント）＋他metric（views等）を表形式でも出力できるようにする（現状JSONのみ）
+- [x] 2026-12-11: A/Bレポートの台本別詳細表: `ab-report --by script` を追加（V13）。`format_ab_report(report, by="script")` が `by_script_variant`（台本×バリアント）を表形式で出力し、views/likes等の他metricを各行 `metrics` 列に `name=mean (min-max, n)` 形式で集計表示（無ければ `-`）。CLI `--by variant|script`（既定variantで従来互換、json時は全集計JSON不変）。検証: `tests/test_ab_report.py` に詳細表テスト追加で全55件通過。実測（EGID台帳4行 `video/renders/egid_ab/ledger.jsonl`・台本 `cf1bd9c4259f`）: 4行とも32.93s・Dialogues 6.0・size 18,938,208〜19,668,871B（旧台帳のためファイル実測フォールバック）を台本別表で出力
+
+## 次段3（2026-12-11追加・V13で完了）
 
 ## 運用ルール（自律推進時）
 - 変更範囲は本リポジトリ内に限る（既存生成器本体・YouTubeアップロード・有料API呼び出しは禁止）

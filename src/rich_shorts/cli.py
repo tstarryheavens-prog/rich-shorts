@@ -132,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=None, help="レポート書き出し先（未指定時は標準出力のみ）")
     p.add_argument("--format", choices=["table", "json"], default="table",
                    help="table=Markdown表 / json=生集計JSON（既定table）")
+    p.add_argument("--by", choices=["variant", "script"], default="variant",
+                   help="tableの集計軸: variant=バリアント別（既定）/ script=台本×バリアント詳細（views等の他metric込み）。json時は全集計JSONを出力")
 
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
@@ -176,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "ab-report":
         report = var.ab_report(args.ledger)
         text = (json.dumps(report, ensure_ascii=False, indent=1)
-                if args.format == "json" else var.format_ab_report(report))
+                if args.format == "json" else var.format_ab_report(report, by=args.by))
         if args.out:
             from pathlib import Path as _P
             _P(args.out).parent.mkdir(parents=True, exist_ok=True)

@@ -340,15 +340,51 @@ def _fmt_stat(s: dict, digits: int = 2) -> str:
     return f"{s['mean']:.{digits}f} ({s['min']:.{digits}f}-{s['max']:.{digits}f}, n={s['n']})"
 
 
-def format_ab_report(report: dict) -> str:
-    """Render ``ab_report`` as a markdown table (variant rollup)."""
+def _fmt_stat_g(s: dict) -> str:
+    if not s.get("n"):
+        return "-"
+    return f"{s['mean']:g} ({s['min']:g}-{s['max']:g}, n={s['n']})"
+
+
+def _cell(v) -> str:
+    return str(v if v is not None else "-").replace("|", "/")
+
+
+def format_ab_report(report: dict, by: str = "variant") -> str:
+    """Render ``ab_report`` as a markdown table.
+
+    ``by="variant"`` (default) renders the variant rollup;
+    ``by="script"`` renders the per-script detail table
+    (``by_script_variant``: script x variant, plus other metrics
+    such as views summarised in a ``metrics`` column).
+    """
+    if by not in ("variant", "script"):
+        raise ValueError(f"by must be 'variant' or 'script', got {by!r}")
     lines = [
         "# Shorts A/B variant report",
         "",
         f"- ledgers: {', '.join(report.get('ledgers') or []) or '-'}",
         f"- total_rows: {report.get('total_rows', 0)}",
         f"- generated: {report.get('generated', 0)}",
+        f"- by: {by}",
         "",
+    ]
+    if by == "script":
+        lines += [
+            "| script | variant | generated | duration_s mean (min-max, n) | size_bytes mean (min-max, n) | dialogues mean (min-max, n) | metrics | last_ts |",
+            "|---|---|---:|---|---|---|---|---|",
+        ]
+        for r in report.get("by_script_variant") or []:
+            metrics = r.get("metrics") or {}
+            mcell = "; ".join(
+                f"{m}={_fmt_stat_g(metrics[m])}"
+                for m in sorted(metrics)) or "-"
+            lines.append(
+                f"| {_cell(r.get('script_id') or '-')} | {_cell(r['variant_id'])} | {r['generated']} | "
+                f"{_fmt_stat(r['duration'])} | {_fmt_stat(r['size'], 0)} | "
+                f"{_fmt_stat(r['dialogues'], 1)} | {_cell(mcell)} | {r.get('last_ts') or '-'} |")
+        return "\n".join(lines) + "\n"
+    lines += [
         "| variant | generated | duration_s mean (min-max, n) | size_bytes mean (min-max, n) | dialogues mean (min-max, n) | last_ts |",
         "|---|---:|---|---|---|---|",
     ]

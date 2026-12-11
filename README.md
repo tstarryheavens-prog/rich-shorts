@@ -125,7 +125,7 @@ rich-shorts ab-variants --input short.mp4 --script script.json --out-dir ab/ \
 
 - **フック文言**: `--hook` を2件指定するか、台本JSONの `ab_hooks`／`hooks`／`hook_variants`、無ければ導出（A=タイトル、B=初出文。重なる場合は疑問形に変形して相異化）を使います。
 - **台帳形式**: site-revenue-tools の実験台帳と同一の6キーJSONL（`ts/kind/name/metric/value/note`）で、`kind=shorts-ab`、`name=<台本sha256先頭12桁>:<バリアントID>`、`metric=generated`、`value=1.0`、`note` にスタイル・フック・出力先・Dialogue数・尺・サイズ（`size=`、V12以降）を記録します。そのまま相手側の `ledger.load/summary` で集計でき、後から同一 `name` で `views` 等の実績行を追加すれば比較できます（台帳は追記専用）。
-- **集計レポート（V12）**: `rich-shorts ab-report --ledger ab_ledger.jsonl [--ledger 他台帳 …] [--out report.md] [--format table|json]`。`shorts-ab` 行をバリアント別に集計し、生成数・尺・サイズ・Dialogue数（平均/min-max/n）・最終tsをMarkdown表（既定）かJSONで出力します。値の優先順位は note 記録値 → `out=` ファイル実測（サイズはstat、尺はffprobe）で、`size=` が無い旧台帳でも集計できます。`variants.ab_report()` / `format_ab_report()` がAPIです。JSONには台本別内訳（`by_script_variant`、views等の他metric集計付き）と行別明細（`records`）も入ります。
+- **集計レポート（V12/V13）**: `rich-shorts ab-report --ledger ab_ledger.jsonl [--ledger 他台帳 …] [--out report.md] [--format table|json] [--by variant|script]`。`shorts-ab` 行をバリアント別（既定、`--by variant`）に集計し、生成数・尺・サイズ・Dialogue数（平均/min-max/n）・最終tsをMarkdown表（既定）かJSONで出力します。`--by script` では台本×バリアントの詳細表になり、views等の他metricも各行の `metrics` 列に集計して表示します。値の優先順位は note 記録値 → `out=` ファイル実測（サイズはstat、尺はffprobe）で、`size=` が無い旧台帳でも集計できます。`variants.ab_report()` / `format_ab_report(report, by=...)` がAPIです。JSONには台本別内訳（`by_script_variant`、views等の他metric集計付き）と行別明細（`records`）も入ります。
 - **単体レンダー**: `enhance`／`compose` の `--hook-text`／`--caption-style`（APIは `hook_text=`／`caption_style=`）でも1バリアントだけ焼けます。戻り値に `caption_style`／`hook_text` が含まれます。
 
 ## プラットフォーム別セーフゾーン（V10）
