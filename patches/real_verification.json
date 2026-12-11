@@ -1,0 +1,74 @@
+{
+  "workdir": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b",
+  "results": [
+    {
+      "script": "smartailife_smartailife-llm-20261209.json",
+      "baseline": {
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/baseline/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
+        "summary": {
+          "bytes": 508779,
+          "duration_s": 5.121995,
+          "width": 1080,
+          "height": 1920,
+          "sample_rate": "44100",
+          "video_framehash_count": 153,
+          "audio_framehash_count": 0,
+          "volume": {
+            "mean_volume": null,
+            "max_volume": null
+          }
+        },
+        "render_seconds": 2.38
+      },
+      "off": {
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/off/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
+        "summary": {
+          "bytes": 508779,
+          "duration_s": 5.121995,
+          "width": 1080,
+          "height": 1920,
+          "sample_rate": "44100",
+          "video_framehash_count": 153,
+          "audio_framehash_count": 0,
+          "volume": {
+            "mean_volume": null,
+            "max_volume": null
+          }
+        },
+        "render_seconds": 2.28
+      },
+      "on": {
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/on/tools/shorts_generator/output/smartailife_smartailife-llm-20261209_rich.mp4",
+        "summary": {
+          "bytes": 549363,
+          "duration_s": 5.1,
+          "width": 1080,
+          "height": 1920,
+          "sample_rate": "48000",
+          "video_framehash_count": 153,
+          "audio_framehash_count": 0,
+          "volume": {
+            "mean_volume": null,
+            "max_volume": null
+          }
+        },
+        "render_seconds": 2.9
+      },
+      "off_vs_baseline": {
+        "frame_mae_mid": 0.0,
+        "video_framehash_equal": true
+      },
+      "on_vs_off": {
+        "frame_mae_mid": 0.31700231481481483,
+        "video_framehash_equal": false,
+        "sample_rate_off": "44100",
+        "sample_rate_on": "48000"
+      },
+      "verdict": {
+        "off_equivalent_to_baseline": true,
+        "on_differs_from_off": true,
+        "on_is_48khz": true
+      }
+    }
+  ]
+}
