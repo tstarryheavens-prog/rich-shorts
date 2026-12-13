@@ -106,6 +106,35 @@ def test_render_frames_bubble_and_slide(tmp_path):
     assert ImageChops.difference(f0, f11).getbbox() is not None
 
 
+def test_fill_enclosed_holes():
+    im = Image.new("RGBA", (100, 100), (255, 255, 255, 0))
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(im)
+    d.ellipse((20, 20, 80, 80), fill=(240, 240, 240, 255))   # 体 (白)
+    d.ellipse((42, 42, 58, 58), fill=(240, 240, 240, 0))     # 内部の透明穴
+    out = anime._fill_enclosed_holes(im)
+    assert out.getpixel((50, 50))[3] == 255  # 穴は塞がれる
+    assert out.getpixel((5, 5))[3] == 0      # 外側の背景は透明のまま
+
+
+def test_slide_layout_custom_position(tmp_path):
+    spec = {
+        "duration": 0.5, "fps": 12,
+        "tracks": [],
+        "slides": [{"start": 0, "end": 0.5, "title": "横型レイアウト",
+                    "points": ["左上に配置"], "highlight": 0}],
+        "slide_layout": {"x": 0.02, "y": 0.05, "w": 0.55, "h": 0.4},
+    }
+    res = anime.render_frames(spec, tmp_path / "frames2", 960, 540, 12)
+    assert res["frames"] == 6
+    f = Image.open(tmp_path / "frames2" / "f00005.png").convert("RGBA")
+    a = f.getchannel("A")
+    w, h = f.size
+    # 左上領域にパネルが入っている (旧既定の中央配置では左上は透明)
+    tl = a.crop((0, 0, w // 3, h // 3))
+    assert sum(tl.histogram()[1:]) > 5000
+
+
 def test_apply_anime_real_render(tmp_path):
     base = tmp_path / "base.mp4"
     subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x203040:s=360x640:d=1",

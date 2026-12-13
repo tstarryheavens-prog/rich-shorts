@@ -47,17 +47,83 @@ def cutout(img: Image.Image, mode: str = "whitekey", thresh: int = 238) -> Image
         ImageDraw.Draw(mask).ellipse((0, 0, im.size[0], im.size[1]), fill=255)
         im.putalpha(mask)
         return im
-    # whitekey v2: 四隅からフラッドフィルで背景だけを透明化する。
-    # 単純な「ほぼ白=R透明」は薄灰グラデーション背景 (実測RGB 231-247) と
-    # 白い毛 (235超) を区別できず四角い残りが出る。辺に接続した背景だけを
-    # 抜く方法なら、閉じた輪郭の内側の白毛は保持される (実測: thresh30で
-    # 透明率63%・白毛の欠けなし。thresh50は白毛に漏れるため使わない)。
+    # whitekey v3: 辺から領域成長 (隣接色差<=18) で背景だけを透明化する。
+    # PIL floodfill はシード色との差で判定するため、質感のある背景グラデーション
+    # (範囲30超) で取り残しが出る実測があった。隣接比較ならなだらかな勾配を
+    # たどれる。明るい画素 (min>=185) のみを辿るため暗い輪郭が壁になる。
     w, h = im.size
-    seeds = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
-             (w // 2, 0), (w // 2, h - 1), (0, h // 2), (w - 1, h // 2)]
-    for seed in seeds:
-        ImageDraw.floodfill(im, seed, (0, 0, 0, 0), thresh=30)
-    return im
+    px = im.load()
+    from collections import deque
+    bg = bytearray(w * h)
+    q: deque = deque()
+
+    def _light(x: int, y: int) -> bool:
+        r, g, b, _a = px[x, y]
+        # 背景は低彩度 (白/灰/淡青グラデ) が前提。肌・シャツ等の彩度ある画素への
+        # 漏れを止めるため彩度差の上限も課す (v6キャラの首漏れ実測対応)。
+        # さらに暖色画素 (R>B+12) は肌色として背景にしない (顎の明部が青白背景と
+        # 隣接色差<=18で連通して漏れた実測対応)。
+        return (min(r, g, b) >= light_min and max(r, g, b) - min(r, g, b) <= 48
+                and b >= r - 12)
+
+    # 背景の明るさは画像ごとに違う (純白/薄灰/青グラデ) ため、辺画素の中央値から適応させる
+    border_mins = []
+    for x in range(w):
+        for y in (0, h - 1):
+            r0, g0, b0, _a0 = px[x, y]
+            border_mins.append(min(r0, g0, b0))
+    for y in range(h):
+        for x in (0, w - 1):
+            r0, g0, b0, _a0 = px[x, y]
+            border_mins.append(min(r0, g0, b0))
+    border_mins.sort()
+    light_min = max(120, border_mins[len(border_mins) // 2] - 25)
+
+    seeds = ([(x, 0) for x in range(w)] + [(x, h - 1) for x in range(w)] +
+             [(0, y) for y in range(h)] + [(w - 1, y) for y in range(h)])
+    for (x, y) in seeds:
+        idx = y * w + x
+        if not bg[idx] and _light(x, y):
+            bg[idx] = 1; q.append((x, y))
+    while q:
+        x, y = q.popleft()
+        cr, cg, cb, _ca = px[x, y]
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                ni = ny * w + nx
+                if bg[ni] or not _light(nx, ny):
+                    continue
+                nr, ng, nb, _na = px[nx, ny]
+                if max(abs(nr - cr), abs(ng - cg), abs(nb - cb)) <= 14:
+                    bg[ni] = 1; q.append((nx, ny))
+    alpha = Image.new("L", (w, h), 255)
+    ap = alpha.load()
+    for yy in range(h):
+        base = yy * w
+        for xx in range(w):
+            if bg[base + xx]:
+                ap[xx, yy] = 0
+    im.putalpha(alpha)
+    return _fill_enclosed_holes(im)
+
+
+def _fill_enclosed_holes(img: Image.Image) -> Image.Image:
+    """キャラ内部の閉じた透明穴 (白シャツへのフラッド漏れ等) を不透明に戻す。
+
+    辺に接続した透明領域だけを背景として残し、内部の穴は元のRGBで復元する。
+    """
+    a = img.getchannel("A")
+    inv = Image.eval(a, lambda v: 255 - v)
+    w, h = inv.size
+    for seed in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
+                 (w // 2, 0), (w // 2, h - 1), (0, h // 2), (w - 1, h // 2)]:
+        if inv.getpixel(seed) > 0:
+            ImageDraw.floodfill(inv, seed, 0)
+    from PIL import ImageChops
+    filled = ImageChops.lighter(a, inv)
+    out = img.copy()
+    out.putalpha(filled)
+    return out
 
 
 def keep_main_components(img: Image.Image, min_ratio: float = 0.05) -> Image.Image:
@@ -285,19 +351,33 @@ def _bubble(frame: Image.Image, bx: int, by: int, bw: int, text: str, speaker: s
 
 
 # ---------------------------------------------------------------- slide panel
-def _slide_panel(frame: Image.Image, sl: dict, t: float, W: int, H: int) -> None:
+def _slide_panel(frame: Image.Image, sl: dict, t: float, W: int, H: int,
+                 layout: dict | None = None) -> None:
     fade = _ease_out(min(1.0, t / 0.45))
-    pw, ph = int(W * 0.86), int(H * 0.34)
-    px = int((W - pw) / 2 - (1 - fade) * W * 0.9)
-    py = int(H * 0.30)
+    if layout:
+        pw = int(W * float(layout.get("w", 0.86)))
+        ph = int(H * float(layout.get("h", 0.34)))
+        base_x = int(W * float(layout.get("x", 0.07)))
+        py = int(H * float(layout.get("y", 0.30)))
+    else:
+        pw, ph = int(W * 0.86), int(H * 0.34)
+        base_x = int((W - pw) / 2)
+        py = int(H * 0.30)
+    px = int(base_x - (1 - fade) * W * 0.9)
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     a = int(232 * fade)
     d.rounded_rectangle((px, py, px + pw, py + ph), radius=36, fill=(12, 20, 38, a),
                         outline=(56, 189, 248, 255), width=6)
-    title_f = _font(int(pw * 0.058))
-    d.text((px + 36, py + 26), sl.get("title", ""), font=title_f, fill=(125, 211, 252, 255))
-    pf = _font(int(pw * 0.047))
+    fscale = float(layout.get("font_scale", 1.0)) if layout else 1.0
+    title_text = sl.get("title", "")
+    tsize = int(pw * 0.058 * fscale)
+    title_f = _font(tsize)
+    while tsize > 24 and d.textlength(title_text, font=title_f) > pw - 72:
+        tsize -= 4
+        title_f = _font(tsize)
+    d.text((px + 36, py + 26), title_text, font=title_f, fill=(125, 211, 252, 255))
+    pf = _font(int(pw * 0.047 * fscale))
     y = py + 40 + title_f.size + 22
     lh = pf.size + 26
     points = sl.get("points", [])
@@ -337,7 +417,10 @@ def _load_sprite(track: dict) -> Image.Image:
         im = cutout(im, track.get("cutout", "whitekey"))
         if track.get("cutout", "whitekey") == "whitekey":
             im = keep_main_components(im)
-            im = keep_main_components(trim_floor(im))
+            # trim_floor は全身スプライトの床除去用。バストポートレートでは
+            # 首・胸元まで食べるため track で無効化できるようにする (実測対応)。
+            if track.get("trim_floor", True):
+                im = keep_main_components(trim_floor(im))
         _cache[key + track.get("cutout", "")] = im
     im = _cache[key + track.get("cutout", "")]
     im = deform(im, track.get("deform"))
@@ -360,7 +443,8 @@ def render_frames(spec: dict, out_dir: str | Path, width: int = 1080, height: in
         frame = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         for sl in spec.get("slides", []):
             if float(sl.get("start", 0)) <= t < float(sl.get("end", total)):
-                _slide_panel(frame, sl, t - float(sl.get("start", 0)), width, height)
+                _slide_panel(frame, sl, t - float(sl.get("start", 0)), width, height,
+                             layout=spec.get("slide_layout"))
         for tr in tracks:
             start, end = float(tr.get("start", 0)), float(tr.get("end", total))
             if not (start <= t < end):
@@ -383,14 +467,16 @@ def render_frames(spec: dict, out_dir: str | Path, width: int = 1080, height: in
                 sq = 1 + 0.10 * math.sin(lt * 11)
                 half = half.resize((half.size[0], max(8, int(half.size[1] / sq))), Image.LANCZOS)
             # 足元の影 (接地感)。jump/spin では薄くする。小パッチに描いてから合成し全画面合成を避ける
+            # 画面下端に立つバストキャラでは影が汚れに見えるため track で無効化できる
             sh_a = 45 if tr.get("motion") in ("jump", "spin") else 100
-            sw, shh = int(half.size[0] * 0.62), max(10, int(half.size[1] * 0.07))
-            sh = Image.new("RGBA", (sw, shh * 2), (0, 0, 0, 0))
-            ImageDraw.Draw(sh).ellipse((0, 0, sw, shh * 2), fill=(0, 0, 0, sh_a))
-            frame.alpha_composite(sh, (cx - sw // 2, cy + half.size[1] // 2 - shh))
+            if tr.get("shadow", True) and sh_a > 0:
+                sw, shh = int(half.size[0] * 0.62), max(10, int(half.size[1] * 0.07))
+                sh = Image.new("RGBA", (sw, shh * 2), (0, 0, 0, 0))
+                ImageDraw.Draw(sh).ellipse((0, 0, sw, shh * 2), fill=(0, 0, 0, sh_a))
+                frame.alpha_composite(sh, (cx - sw // 2, cy + half.size[1] // 2 - shh))
             frame.alpha_composite(half, (cx - half.size[0] // 2, cy - half.size[1] // 2))
             if tr.get("effect"):
-                ex = min(max(70, cx + half.size[0] // 2 + 30), width - 70)
+                ex = min(max(90, cx + half.size[0] // 2 + 30), width - 150)
                 ey = max(70, cy - half.size[1] // 2 - 20)
                 _draw_effect(ImageDraw.Draw(frame, "RGBA"), tr["effect"],
                              ex, ey,
@@ -399,7 +485,7 @@ def render_frames(spec: dict, out_dir: str | Path, width: int = 1080, height: in
             if bub:
                 bw = int(float(bub.get("width", 560)) * scale_unit)
                 bx = min(max(16, cx - bw // 2), width - bw - 16)
-                by = max(16, cy - half.size[1] // 2 - int(300 * scale_unit))
+                by = max(16, cy - half.size[1] // 2 - int(float(bub.get("dy", 300)) * scale_unit))
                 tw = float(bub.get("typewriter_seconds", 1.2))
                 lt_b = lt - float(bub.get("delay", 0.25))
                 reveal = 1.0 if tw <= 0 else min(1.0, max(0.0, lt_b / tw))
