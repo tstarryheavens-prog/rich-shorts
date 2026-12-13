@@ -36,6 +36,9 @@
 
 ## 次段3（2026-12-11追加・V13で完了）
 
+## Yopi式アニメレイヤー（2026-12-14完了）
+- [x] 2026-12-14: YopiのPCアトリエ系の表現（デフォルメキャラ化・キャラの動き・台詞吹き出し・動くスライド紹介・ミニキャラ常駐）を当社公式キャラ素材で再現するアニメレイヤーを新規 `src/rich_shorts/anime.py` に実装し、CLI `rich-shorts anime --input --spec --out` とAPI `anime.apply_anime` を追加。track=画像/位置/サイズ/動き10種（pop_in overshoot・pop_in_idle・slide_in左右・shake・jump・spin・pulse・talk 口パク風スカッシュ・bounce）/デフォルメ3種（squash ちび化・stretch・flip）/効果アイコン6種（？！汗怒キラキラ♥）/吹き出し（話者名+タイプライター+テール）、slide=パネル滑り込み+箇条書き逐次ポップ+マーカー下線スイープ+丸囲み。切り抜きは3段（辺フラッド thresh30→主成分フィルタ 主成分比5%未満除去→床トリム 下部32%明画素+最下部12%低彩度明灰）+自動楕円シャドウ。依存に Pillow>=10 を追加し `uv sync` 済み（従来venvにPillow無しが環境構築の起点）。検証: `tests/test_anime.py` 8件追加し全64件通過（PYTHONPATH=src pytest、75.7s）。実レンダー: SmartAILife実台本→台本側 `tools/shorts_generator/anime_tracks.py`（lab→公式キャラ対応 characters.json、既定はスライド/相方/吹き出しOFFで generator出力との二重表示を回避）で仕様生成し、実生成済みmp4（1080x1920・16s・384フレーム）を25-34sで重畳。フレーム目視を3世代回し欠陥を潰した: (1)薄灰背景の四角残り→フラッドフィル化、(2)影・床小片→主成分+床トリム、(3)スライド/吹き出し二重→既定OFF化。最終フレーム（2s/9.5s/14s）で床・四角残り消滅、メイン文字・CTAは読めることを確認。デモmp4と仕様は SmartAILife `tools/shorts_generator/output/yopi_anime_demo.mp4`（gitignore対象）+`examples/yopi_anime_demo.spec.json`
+
 ## 運用ルール（自律推進時）
 - 変更範囲は本リポジトリ内に限る（既存生成器本体・YouTubeアップロード・有料API呼び出しは禁止）
 - 各項目はテスト付きで完了とする。テストが書けない項目は着手せず理由を記録する

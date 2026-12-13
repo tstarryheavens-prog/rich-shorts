@@ -9,6 +9,7 @@ description = "Enrichment layer for vertical shorts: timed captions, hook/CTA ov
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
+dependencies = ["Pillow>=10"]
 authors = [{ name = "rich-shorts contributors" }]
 
 [project.scripts]

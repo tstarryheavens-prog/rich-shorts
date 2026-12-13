@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import accent, captions as cap, enrich, publish as pub, variants as var
+from . import accent, anime, captions as cap, enrich, publish as pub, variants as var
 
 
 def _add_publish_args(p) -> None:
@@ -135,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--by", choices=["variant", "script"], default="variant",
                    help="tableの集計軸: variant=バリアント別（既定）/ script=台本×バリアント詳細（views等の他metric込み）。json時は全集計JSONを出力")
 
+    p = sub.add_parser("anime", help="overlay Yopi-style animated chibi characters, speech bubbles and moving slides onto a rendered short")
+    p.add_argument("--input", required=True); p.add_argument("--spec", required=True,
+                   help="anime spec JSON (tracks/slides/duration/fps)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--fps", type=int, default=24)
+
     p = sub.add_parser("accent-check", help="detect mid-phrase pitch drops in a voice wav")
     p.add_argument("--voice", required=True)
     p.add_argument("--script", required=True, help="script JSON with scenes[].narration")
@@ -220,6 +226,10 @@ def main(argv: list[str] | None = None) -> int:
             from pathlib import Path as _P
             _P(args.out).write_text(text, encoding="utf-8")
         print(json.dumps({**info, "path": args.out, "text": text}, ensure_ascii=False))
+        return 0
+    if args.cmd == "anime":
+        res = anime.apply_anime(args.input, args.spec, args.out, fps=args.fps)
+        print(json.dumps(res, ensure_ascii=False))
         return 0
     if args.cmd == "accent-check":
         _title, scenes = enrich.load_scenes(args.script)

@@ -148,6 +148,33 @@ rich-shorts enhance --input short.mp4 --script script.json --out short_rich.mp4 
 - **CTA**: ラベル・URLが安全幅で中央寄せ・自動縮小（高さ位置h*0.42/0.52は全プリセットの安全帯内なので不変）。
 - プリセットは縦型専用で、横型（16:9）では無効化され従来レイアウトになります。戻り値の `safe_zone` / `safe_margins`（ピクセル値）で解決結果を確認できます。`--safe-zone none` は台本指定より優先して無効化します。
 
+## Anime layer（Yopi式アニメ表現）
+
+「YopiのPCアトリエ」系の、キャラをデフォルメして動かし、台詞と動くスライドで見せる表現を、既存の生成器出力への後付けレイヤーとして再現する (`src/rich_shorts/anime.py`)。他チャンネルの素材・キャラは使わず、当社公式キャラの既存表情イラストだけで構成する。
+
+```bash
+rich-shorts anime --input short.mp4 --spec anime_spec.json --out short_anime.mp4
+```
+
+仕様JSONは `{"duration": 秒, "fps": 24, "tracks": [...], "slides": [...]}`。
+
+- **track**: `image`（表情PNG）/`x`,`y`（1080x1920基準の中心）/`size`（幅px）/`motion`（`pop_in`/`pop_in_idle`/`slide_in`/`slide_in_left`/`shake`/`jump`/`spin`/`pulse`/`talk`/`bounce`）/`deform`（`squash`=ちび化・横広縦潰し/`stretch`/`flip`）/`start`,`end`/`effect`（`question`/`surprise`/`sweat`/`anger`/`sparkle`/`heart`）/`bubble`（`text`/`speaker`/`width`/`typewriter_seconds`）
+- **slide**: `start`,`end`,`title`,`points[]`,`highlight`（行番号）。パネルが横から滑り込み、箇条書きが1行ずつポップ表示され、強調行にマーカー下線スイープ+丸囲みが入る。
+- **切り抜き**は3段で自動処理: 辺からのフラッドフィル（thresh30）→ 主成分フィルタ（主成分比5%未満の孤立片=影・床片を除去）→ 床トリム（下部32%の明画素と最下部12%の低彩度明灰を除去）。足元の影は自動で楕円シャドウを敷く。
+- 透過PNG連番をffmpegで重畳するため、YouTube側でアルファが落ちても完成形は保持される。
+
+### 既存生成器（generator.py）出力への統合
+
+台本JSONから仕様を自動生成するドライバは SmartAILife 側 `tools/shorts_generator/anime_tracks.py` にある。
+
+```bash
+python3 tools/shorts_generator/anime_tracks.py <台本.json> --out spec.json
+rich-shorts anime --input <生成済み.mp4> --spec spec.json --out <mp4>_anime.mp4
+```
+
+- lab→公式キャラ/表情セットの対応は `tools/shorts_generator/assets/characters.json`（`anime_tracks.py` に同内容の既定値があり、ファイルが無くても動く）。
+- **既定はスライドOFF・相方OFF・吹き出しOFF**。generator出力にはカード+地の文吹き出し+CTAが既に焼かれているため、重ねると二重表示になる（実レンダーのフレーム目視で確認した欠陥）。動くスライドは素の背景動画に `--with-slides`、2キャラ会話は `--partner`、キャラの独立台詞は台本シーンの `dialogue` キーがある場合だけ出す。
+
 ## Tests
 
 ```bash
