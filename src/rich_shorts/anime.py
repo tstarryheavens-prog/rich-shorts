@@ -265,7 +265,8 @@ def _bubble(frame: Image.Image, bx: int, by: int, bw: int, text: str, speaker: s
     shown = text[:max(0, int(len(text) * reveal))]
     lines = _wrap(draw, shown if shown else " ", fnt, bw - 44)
     lh = fnt.size + 12
-    bh = len(lines) * lh + 52
+    # 下余白はフォントのアセント分を確保する (末行が枠線に掛かるのを防ぐ実測対応)
+    bh = len(lines) * lh + 72
     # tail
     tx, ty = tail_to
     mid = (bx + bw // 2, by + bh)
@@ -381,14 +382,12 @@ def render_frames(spec: dict, out_dir: str | Path, width: int = 1080, height: in
             if tr.get("motion") == "talk":
                 sq = 1 + 0.10 * math.sin(lt * 11)
                 half = half.resize((half.size[0], max(8, int(half.size[1] / sq))), Image.LANCZOS)
-            # 足元の影 (接地感)。jump/spin では薄くする
+            # 足元の影 (接地感)。jump/spin では薄くする。小パッチに描いてから合成し全画面合成を避ける
             sh_a = 45 if tr.get("motion") in ("jump", "spin") else 100
-            sh = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            sd = ImageDraw.Draw(sh)
-            sw, shh = half.size[0] * 0.62, max(10, int(half.size[1] * 0.07))
-            sd.ellipse((cx - sw // 2, cy + half.size[1] // 2 - shh, cx + sw // 2, cy + half.size[1] // 2 + shh),
-                       fill=(0, 0, 0, sh_a))
-            frame.alpha_composite(sh)
+            sw, shh = int(half.size[0] * 0.62), max(10, int(half.size[1] * 0.07))
+            sh = Image.new("RGBA", (sw, shh * 2), (0, 0, 0, 0))
+            ImageDraw.Draw(sh).ellipse((0, 0, sw, shh * 2), fill=(0, 0, 0, sh_a))
+            frame.alpha_composite(sh, (cx - sw // 2, cy + half.size[1] // 2 - shh))
             frame.alpha_composite(half, (cx - half.size[0] // 2, cy - half.size[1] // 2))
             if tr.get("effect"):
                 ex = min(max(70, cx + half.size[0] // 2 + 30), width - 70)
