@@ -378,6 +378,11 @@ def _slide_panel(frame: Image.Image, sl: dict, t: float, W: int, H: int,
         title_f = _font(tsize)
     d.text((px + 36, py + 26), title_text, font=title_f, fill=(125, 211, 252, 255))
     pf = _font(int(pw * 0.047 * fscale))
+    points = sl.get("points", [])
+    # 長い箇条書きがパネルからはみ出さないよう、最大行幅に合わせて縮小する
+    max_ptw = pw - 90
+    while pf.size > 24 and points and max(d.textlength("・" + pt, font=pf) for pt in points) > max_ptw:
+        pf = _font(pf.size - 4)
     y = py + 40 + title_f.size + 22
     lh = pf.size + 26
     points = sl.get("points", [])
@@ -395,8 +400,8 @@ def _slide_panel(frame: Image.Image, sl: dict, t: float, W: int, H: int,
             # マーカー下線スイープ + 丸囲み
             tw = d.textlength("・" + pt, font=pf)
             sweep = min(1.0, max(0.0, (t - start_i - 0.3) / 0.5))
-            d.rounded_rectangle((x, yy + pf.size + 8, x + tw * sweep, yy + pf.size + 26),
-                                radius=9, fill=(255, 220, 60, 235))
+            d.rounded_rectangle((x, yy + pf.size + 12, x + tw * sweep, yy + pf.size + 28),
+                                radius=8, fill=(255, 220, 60, 235))
             if sweep >= 1.0:
                 d.rounded_rectangle((x - 12, yy - 8, x + tw + 12, yy + pf.size + 30),
                                     radius=26, outline=(255, 80, 80, 255), width=6)
@@ -424,6 +429,19 @@ def _load_sprite(track: dict) -> Image.Image:
         _cache[key + track.get("cutout", "")] = im
     im = _cache[key + track.get("cutout", "")]
     im = deform(im, track.get("deform"))
+    fb = float(track.get("fade_bottom", 0) or 0)
+    if fb > 0:
+        # 画像下端を透明へグラデーション (バスト絵の直線カットを画面下端で自然に隠す)
+        w2, h2 = im.size
+        grad = Image.new("L", (1, h2), 255)
+        gp = grad.load()
+        start = int(h2 * (1 - fb))
+        for yy in range(start, h2):
+            gp[0, yy] = int(255 * (1 - (yy - start) / max(1, (h2 - start))))
+        grad = grad.resize((w2, h2))
+        a2 = im.getchannel("A")
+        from PIL import ImageChops as _IC
+        im.putalpha(_IC.multiply(a2, grad))
     return im
 
 
