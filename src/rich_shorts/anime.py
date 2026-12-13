@@ -508,19 +508,19 @@ def apply_anime(input_mp4: str, spec: dict | str, out_mp4: str, fps: int = 24,
     wh = json.loads(info.stdout)["streams"][0]
     W = width or int(wh["width"]); H = height or int(wh["height"])
     import tempfile
+    import shutil
     tmp = Path(tempfile.mkdtemp(prefix="anime_"))
-    fr = render_frames(spec, tmp / "frames", W, H, fps)
-    cmd = ["ffmpeg", "-y", "-i", input_mp4, "-framerate", str(fps), "-i", str(tmp / "frames" / "f%05d.png"),
-           "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
-           "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-           "-c:a", "copy", "-movflags", "+faststart", out_mp4]
-    # overlay は入力尺で止めるため shortest を外し、frames側を動画尺に合わせ直す
-    cmd = ["ffmpeg", "-y", "-i", input_mp4, "-framerate", str(fps), "-i", str(tmp / "frames" / "f%05d.png"),
-           "-filter_complex", f"[0:v][1:v]overlay=0:0:format=auto[v]",
-           "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-           "-c:a", "copy", "-movflags", "+faststart", "-shortest", out_mp4]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(r.stderr[-2000:])
-    return {"out": out_mp4, "frames": fr["frames"], "fps": fps, "width": W, "height": H,
-            "duration": fr["duration"]}
+    try:
+        fr = render_frames(spec, tmp / "frames", W, H, fps)
+        cmd = ["ffmpeg", "-y", "-i", input_mp4, "-framerate", str(fps), "-i", str(tmp / "frames" / "f%05d.png"),
+               "-filter_complex", f"[0:v][1:v]overlay=0:0:format=auto[v]",
+               "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+               "-c:a", "copy", "-movflags", "+faststart", "-shortest", out_mp4]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr[-2000:])
+        return {"out": out_mp4, "frames": fr["frames"], "fps": fps, "width": W, "height": H,
+                "duration": fr["duration"]}
+    finally:
+        # 連番PNGは一時作業物。残すと長尺レンダーでディスクを圧迫する (実測で枯渇)。
+        shutil.rmtree(tmp, ignore_errors=True)
