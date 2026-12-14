@@ -37,6 +37,13 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
 def cutout(img: Image.Image, mode: str = "whitekey", thresh: int = 238) -> Image.Image:
     """白背景スタジオ絵を透過切り抜きする。mode='circle' は顔円形クロップ。"""
     im = img.convert("RGBA")
+    # 既に透明背景の素材 (rembg等で切り抜き済み) はそのまま使う。
+    _a = im.getchannel("A")
+    _lo, _hi = _a.getextrema()
+    if _lo < 200:
+        _hist = _a.histogram()
+        if sum(_hist[:200]) / (_a.size[0] * _a.size[1]) > 0.02:
+            return im
     if mode == "circle":
         w, h = im.size
         d = int(min(w, h) * 0.92)
