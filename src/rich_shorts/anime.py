@@ -108,9 +108,24 @@ def cutout(img: Image.Image, mode: str = "whitekey", thresh: int = 238) -> Image
     # 頭頂・脇腹の白毛への漏れ込みを閉じる: 膨張19→縮小11 のネット膨張4px。
     # 純クロージング(5/5)では幅の広い脇腹の欠けが残り (実測)、
     # 純膨張では白フチが太くなるため、差し引き+4pxに調整した)。
-    from PIL import ImageFilter
-    a2 = out.getchannel("A")
-    a2 = a2.filter(ImageFilter.MaxFilter(19)).filter(ImageFilter.MinFilter(11))
+    # 膨張リングのRGBは元の背景色のままになるため、前景色を外側へ延長して
+    # 白フチを消す (プリマルチプライ+ぼかしの標準的な色延長)。
+    from PIL import ImageFilter, ImageMath
+    a_orig = out.getchannel("A")
+    a2 = a_orig.filter(ImageFilter.MaxFilter(19)).filter(ImageFilter.MinFilter(11))
+    blur_a = a_orig.filter(ImageFilter.GaussianBlur(6))
+    ext_channels = []
+    for ch in out.convert("RGB").split():
+        premult = ImageMath.lambda_eval(lambda args: args["convert"](args["a"] * args["b"] / 255, "L"), a=a_orig, b=ch)
+        blurred = premult.filter(ImageFilter.GaussianBlur(6))
+        ext = ImageMath.lambda_eval(lambda args: args["convert"](args["b"] * 255 / (args["a"] + 1), "L"), a=blur_a, b=blurred)
+        ext_channels.append(ext)
+    ext_rgb = Image.merge("RGB", ext_channels)
+    # 縁の内側数pxの画素自体も背景と混色しているため、ぼかしアルファが
+    # ほぼ255の内部だけ元RGBを使い、縁帯は延長色で置く。
+    mask = blur_a.point(lambda v: 255 if v >= 250 else 0)
+    rgb = Image.composite(out.convert("RGB"), ext_rgb, mask)
+    out = rgb.convert("RGBA")
     out.putalpha(a2)
     return out
 
