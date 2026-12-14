@@ -104,7 +104,15 @@ def cutout(img: Image.Image, mode: str = "whitekey", thresh: int = 238) -> Image
             if bg[base + xx]:
                 ap[xx, yy] = 0
     im.putalpha(alpha)
-    return _fill_enclosed_holes(im)
+    out = _fill_enclosed_holes(im)
+    # 頭頂・脇腹の白毛への漏れ込みを閉じる: 膨張19→縮小11 のネット膨張4px。
+    # 純クロージング(5/5)では幅の広い脇腹の欠けが残り (実測)、
+    # 純膨張では白フチが太くなるため、差し引き+4pxに調整した)。
+    from PIL import ImageFilter
+    a2 = out.getchannel("A")
+    a2 = a2.filter(ImageFilter.MaxFilter(19)).filter(ImageFilter.MinFilter(11))
+    out.putalpha(a2)
+    return out
 
 
 def _fill_enclosed_holes(img: Image.Image) -> Image.Image:
