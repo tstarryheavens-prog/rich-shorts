@@ -5,3 +5,6 @@ examples/*.mp4
 examples/*.webm
 examples/*.png
 ffmpeg-*.log
+
+# OneComp ARC archive (private tool-output store, do not commit)
+.onecomp/

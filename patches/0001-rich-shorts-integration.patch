@@ -1,6 +1,8 @@
+diff --git a/tools/shorts_generator/generator.py b/tools/shorts_generator/generator.py
+index 271099a..048a857 100644
 --- a/tools/shorts_generator/generator.py
 +++ b/tools/shorts_generator/generator.py
-@@ -35,6 +35,45 @@
+@@ -38,6 +38,46 @@ HEIGHT = 1920
  SAFE_MARGIN = 80  # 左右セーフゾーン（見切れ防止）
  MAX_CONTENT_WIDTH = WIDTH - (SAFE_MARGIN * 2)  # 920px
  
@@ -43,12 +45,13 @@
 +          f"duration={info.get('duration')}s): {rich_mp4}")
 +    return rich_mp4
 +
++
  # 多彩な音声キャラクタープリセット
  VOICE_PRESETS = {
      "pottle": {
-@@ -702,7 +741,9 @@
+@@ -722,7 +762,9 @@ def generate_shorts(script_json_path: str, voice_preset: Optional[str] = None,
      print(f"🎨 フォント: Google Noto Sans JP (Black 900 / Bold 700)")
-     print(f"🎙️ ボイス: {preset_info['desc']}")
+     print(f"🎙️ ボイス: IrodoriTTS:{irodori_voice} (採点台帳: {voice_ledger})")
      print("==================================================================")
 -    return final_mp4
 +    # rich-shorts integration: RICH_SHORTS_INTEGRATION=1 のときだけ後付けし
@@ -57,7 +60,7 @@
  
  if __name__ == "__main__":
      import argparse
-@@ -721,7 +762,11 @@
+@@ -741,7 +783,11 @@ if __name__ == "__main__":
      parser.add_argument("--bgm-gain", type=float, default=0.22, help="BGMの音量（既定0.22）")
      parser.add_argument("--no-bgm", action="store_true", help="BGMなしで生成")
      parser.add_argument("--video-bg", default=None, help="シネマティック動画背景（Google Veo等）のファイル名またはパス")

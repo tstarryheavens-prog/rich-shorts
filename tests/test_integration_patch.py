@@ -49,6 +49,10 @@ def _apply_patch(workdir: Path) -> Path:
     cleaner = GENERATOR.parent / "yomiyasu_cleaner.py"
     if cleaner.exists():
         shutil.copy2(cleaner, sg / "yomiyasu_cleaner.py")
+    # voice_scoring.py: generator が import する IrodoriTTS 採点モジュール（2026-12 以降）
+    scoring = GENERATOR.parent / "voice_scoring.py"
+    if scoring.exists():
+        shutil.copy2(scoring, sg / "voice_scoring.py")
     r = subprocess.run(["git", "apply", str(PATCH_FILE)], cwd=workdir,
                        capture_output=True, text=True)
     if r.returncode != 0:

@@ -128,6 +128,10 @@ def build_tree(root, apply_patch):
         os.path.join(os.path.dirname(GENERATOR), "yomiyasu_cleaner.py"),
         os.path.join(sg, "yomiyasu_cleaner.py"),
     )
+    # voice_scoring.py: generator が import する IrodoriTTS 採点モジュール（2026-12 以降）
+    scoring_src = os.path.join(os.path.dirname(GENERATOR), "voice_scoring.py")
+    if os.path.exists(scoring_src):
+        shutil.copyfile(scoring_src, os.path.join(sg, "voice_scoring.py"))
     if apply_patch:
         run(["git", "apply", "--whitespace=nowarn", PATCH], cwd=root)
     # fonts（実フォント）を symlink

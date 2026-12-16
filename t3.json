@@ -1,0 +1,12 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Show latest handoff (ARC)",
+      "command": "python3 /home/miner/.hermes/scripts/arcball.py latest \"$T3CODE_PROJECT_ROOT\" --write-worktree \"$T3CODE_WORKTREE_PATH\"",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    }
+  ]
+}

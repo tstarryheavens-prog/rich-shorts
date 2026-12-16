@@ -1,65 +1,65 @@
 {
-  "workdir": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b",
+  "workdir": "/home/miner/.hermes/cache/scratch/rich_shorts_real_qc5q824w",
   "results": [
     {
       "script": "smartailife_smartailife-llm-20261209.json",
       "baseline": {
-        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/baseline/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_qc5q824w/smartailife_smartailife-llm-20261209/baseline/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
         "summary": {
-          "bytes": 508779,
-          "duration_s": 5.121995,
+          "bytes": 1521943,
+          "duration_s": 35.6,
           "width": 1080,
           "height": 1920,
           "sample_rate": "44100",
-          "video_framehash_count": 153,
+          "video_framehash_count": 1068,
           "audio_framehash_count": 0,
           "volume": {
             "mean_volume": null,
             "max_volume": null
           }
         },
-        "render_seconds": 2.38
+        "render_seconds": 77.43
       },
       "off": {
-        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/off/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_qc5q824w/smartailife_smartailife-llm-20261209/off/tools/shorts_generator/output/smartailife_smartailife-llm-20261209.mp4",
         "summary": {
-          "bytes": 508779,
-          "duration_s": 5.121995,
+          "bytes": 1521943,
+          "duration_s": 35.6,
           "width": 1080,
           "height": 1920,
           "sample_rate": "44100",
-          "video_framehash_count": 153,
+          "video_framehash_count": 1068,
           "audio_framehash_count": 0,
           "volume": {
             "mean_volume": null,
             "max_volume": null
           }
         },
-        "render_seconds": 2.28
+        "render_seconds": 92.8
       },
       "on": {
-        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_v89m1u2b/smartailife_smartailife-llm-20261209/on/tools/shorts_generator/output/smartailife_smartailife-llm-20261209_rich.mp4",
+        "path": "/home/miner/.hermes/cache/scratch/rich_shorts_real_qc5q824w/smartailife_smartailife-llm-20261209/on/tools/shorts_generator/output/smartailife_smartailife-llm-20261209_rich.mp4",
         "summary": {
-          "bytes": 549363,
-          "duration_s": 5.1,
+          "bytes": 1454277,
+          "duration_s": 35.628,
           "width": 1080,
           "height": 1920,
           "sample_rate": "48000",
-          "video_framehash_count": 153,
+          "video_framehash_count": 1068,
           "audio_framehash_count": 0,
           "volume": {
             "mean_volume": null,
             "max_volume": null
           }
         },
-        "render_seconds": 2.9
+        "render_seconds": 82.21
       },
       "off_vs_baseline": {
         "frame_mae_mid": 0.0,
         "video_framehash_equal": true
       },
       "on_vs_off": {
-        "frame_mae_mid": 0.31700231481481483,
+        "frame_mae_mid": 0.24953462577160493,
         "video_framehash_equal": false,
         "sample_rate_off": "44100",
         "sample_rate_on": "48000"

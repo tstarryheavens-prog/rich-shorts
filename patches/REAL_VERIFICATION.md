@@ -4,7 +4,7 @@ V9スタブ検証に加え、SmartAILife実台本（4シーン・intro・実ラ�
 
 | 台本 | 時間(s) | サイズ(MB) | 処理時間(s) base/off/on | OFF画質MAE | ON画質MAE | ON音声 | 判定 |
 |---|---|---|---|---|---|---|---|
-| smartailife_smartailife-llm-20261209.json | 5.12 | 0.49 | 2.4/2.3/2.9 | 0.000 | 0.317 | 48000Hz | OK |
+| smartailife_smartailife-llm-20261209.json | 35.60 | 1.45 | 77.4/92.8/82.2 | 0.000 | 0.250 | 48000Hz | OK |
 
 ## 判断
 

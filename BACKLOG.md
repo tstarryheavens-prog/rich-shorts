@@ -43,3 +43,6 @@
 - 変更範囲は本リポジトリ内に限る（既存生成器本体・YouTubeアップロード・有料API呼び出しは禁止）
 - 各項目はテスト付きで完了とする。テストが書けない項目は着手せず理由を記録する
 - 1回の自律実行で1項目まで。終わったらBACKLOGを更新してコミット・pushする
+
+## 回帰修正（2026-12-16）
+- [x] 2026-12-16: SmartAILife generator が `voice_scoring.py`（IrodoriTTS 採点モジュール）を import するようになり、スクラップコピーに同ファイルが欠落して `test_integration_patch`（3件 ERROR）と `test_real_script_equivalence`（1件 FAIL）が壊れていた。`tests/test_integration_patch.py` の `_apply_patch` と `patches/verify_real_scripts.py` の `build_tree` で `voice_scoring.py` もコピーするよう修正。加えて `0001-rich-shorts-integration.patch` の第2ハンクが generator の `🎙️ ボイス` 行変更（`preset_info['desc']` → `IrodoriTTS:{irodori_voice}`）で不適用になっていたため、現行 generator に対してパッチを再生成（`git apply --check` 成功確認）。検証: 全56件通過（`PYTHONPATH=src python3 -m unittest discover -s tests`、297s）
